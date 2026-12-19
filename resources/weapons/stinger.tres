@@ -1,0 +1,52 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_t1drm"]
+
+[resource]
+script = ExtResource("1_t1drm")
+id = "stinger"
+display_name = "Stinger"
+category = 1
+slot = 0
+fire_mode = 1
+cost = 1100
+damage = 27.0
+headshot_multiplier = 2.4814814814814814
+limb_multiplier = 0.8518518518518519
+head_dmg_near = 67.0
+body_dmg_near = 27.0
+leg_dmg_near = 23.0
+head_dmg_mid = 62.0
+body_dmg_mid = 25.0
+leg_dmg_mid = 21.0
+head_dmg_far = 62.0
+body_dmg_far = 25.0
+leg_dmg_far = 21.0
+range_mid_m = 15.0
+falloff_start = 15.0
+min_damage_ratio = 0.9259259259259259
+fire_rate_rpm = 960.0
+ads_fire_rate_mult = 0.52
+ads_burst_count = 4
+ads_burst_interval = 0.068
+magazine_size = 20
+reserve_ammo = 60
+reload_time = 2.25
+move_speed_multiplier = 0.85
+can_ads = true
+ads_fov = 78.0
+ads_spread_multiplier = 0.6
+recoil_pattern = PackedVector2Array(0.55, 0, 0.68, 0.24, 0.75, 0.35, 0.78, -0.32, 0.72, -0.45, 0.66, 0.45)
+base_spread = 0.72
+first_shot_spread = 0.65
+walk_spread = 1.0
+run_spread = 2.4
+air_spread = 5.2
+spread_per_shot = 0.26
+max_fire_spread = 3.9
+sound_key = "shot_smg"
+model_color = Color(0.22, 0.23, 0.26, 1)
+accent_color = Color(0.92, 0.45, 0.22, 1)
+body_size = Vector3(0.072, 0.125, 0.36)
+barrel_length = 0.2
+has_mag_box = true

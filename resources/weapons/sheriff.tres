@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_g60l3"]
+
+[resource]
+script = ExtResource("1_g60l3")
+id = "sheriff"
+display_name = "Sheriff"
+cost = 800
+damage = 55.0
+headshot_multiplier = 2.890909090909091
+limb_multiplier = 0.8363636363636363
+head_dmg_near = 159.0
+body_dmg_near = 55.0
+leg_dmg_near = 46.0
+head_dmg_mid = 145.0
+body_dmg_mid = 50.0
+leg_dmg_mid = 42.0
+head_dmg_far = 145.0
+body_dmg_far = 50.0
+leg_dmg_far = 42.0
+min_damage_ratio = 0.9090909090909091
+fire_rate_rpm = 240.0
+magazine_size = 6
+reserve_ammo = 24
+reload_time = 2.25
+equip_time = 1.0
+move_speed_multiplier = 0.8
+recoil_pattern = PackedVector2Array(2.9, 0, 3.2, 0.35, 3.4, -0.4)
+recoil_recovery_speed = 7.4
+recoil_reset_delay = 0.24
+base_spread = 0.28
+walk_spread = 1.65
+run_spread = 4.9
+air_spread = 8.4
+spread_per_shot = 1.25
+max_fire_spread = 5.6
+spread_recovery_speed = 5.8
+sound_key = "shot_heavy_pistol"
+model_color = Color(0.52, 0.56, 0.6, 1)
+accent_color = Color(0.18, 0.2, 0.22, 1)
+body_size = Vector3(0.07, 0.115, 0.28)
+barrel_length = 0.19

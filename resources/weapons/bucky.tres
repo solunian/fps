@@ -1,0 +1,46 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_eapss"]
+
+[resource]
+script = ExtResource("1_eapss")
+id = "bucky"
+display_name = "Bucky"
+category = 2
+slot = 0
+cost = 850
+damage = 20.0
+headshot_multiplier = 2.0
+head_dmg_near = 40.0
+body_dmg_near = 20.0
+leg_dmg_near = 17.0
+head_dmg_mid = 26.0
+body_dmg_mid = 13.0
+leg_dmg_mid = 11.0
+head_dmg_far = 18.0
+body_dmg_far = 9.0
+leg_dmg_far = 7.0
+range_mid_m = 8.0
+range_far_m = 12.0
+falloff_start = 8.0
+falloff_end = 12.0
+min_damage_ratio = 0.45
+pellets = 15
+max_range = 32.0
+fire_rate_rpm = 66.0
+magazine_size = 5
+reserve_ammo = 10
+reload_time = 2.5
+equip_time = 1.0
+move_speed_multiplier = 0.75
+recoil_pattern = PackedVector2Array(3.8, 0, 4, 0.28)
+base_spread = 2.8
+first_shot_spread = 2.6
+run_spread = 2.4
+air_spread = 5.4
+sound_key = "shot_shotgun"
+model_color = Color(0.24, 0.23, 0.21, 1)
+accent_color = Color(0.58, 0.38, 0.22, 1)
+body_size = Vector3(0.082, 0.12, 0.48)
+barrel_length = 0.38
+has_stock = true

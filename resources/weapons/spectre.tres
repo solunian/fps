@@ -1,0 +1,45 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_m78e0"]
+
+[resource]
+script = ExtResource("1_m78e0")
+id = "spectre"
+display_name = "Spectre"
+category = 1
+slot = 0
+fire_mode = 1
+cost = 1600
+is_silenced = true
+limb_multiplier = 0.8461538461538461
+head_dmg_far = 60.0
+body_dmg_far = 20.0
+leg_dmg_far = 17.0
+range_mid_m = 15.0
+range_far_m = 30.0
+falloff_start = 15.0
+falloff_end = 30.0
+min_damage_ratio = 0.7692307692307693
+fire_rate_rpm = 799.8
+ads_fire_rate_mult = 0.9
+magazine_size = 30
+reserve_ammo = 90
+reload_time = 2.25
+move_speed_multiplier = 0.85
+can_ads = true
+ads_fov = 78.0
+ads_spread_multiplier = 0.62
+recoil_pattern = PackedVector2Array(0.52, 0, 0.62, 0.12, 0.68, -0.15, 0.7, 0.22, 0.66, -0.26, 0.56, 0.3)
+base_spread = 0.45
+first_shot_spread = 0.4
+run_spread = 2.3
+air_spread = 5.0
+spread_per_shot = 0.22
+max_fire_spread = 3.2
+sound_key = "shot_silenced"
+model_color = Color(0.24, 0.27, 0.32, 1)
+accent_color = Color(0.32, 0.72, 0.88, 1)
+body_size = Vector3(0.075, 0.13, 0.42)
+barrel_length = 0.3
+has_stock = true
+has_mag_box = true

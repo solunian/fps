@@ -1,0 +1,50 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_vas8e"]
+
+[resource]
+script = ExtResource("1_vas8e")
+id = "guardian"
+display_name = "Guardian"
+category = 3
+slot = 0
+cost = 2250
+damage = 65.0
+limb_multiplier = 0.7538461538461538
+head_dmg_near = 195.0
+body_dmg_near = 65.0
+leg_dmg_near = 49.0
+head_dmg_mid = 195.0
+body_dmg_mid = 65.0
+leg_dmg_mid = 49.0
+head_dmg_far = 195.0
+body_dmg_far = 65.0
+leg_dmg_far = 49.0
+range_mid_m = 50.0
+range_far_m = 120.0
+falloff_start = 50.0
+falloff_end = 120.0
+min_damage_ratio = 1.0
+fire_rate_rpm = 315.0
+ads_fire_rate_mult = 0.85
+reload_time = 2.5
+equip_time = 1.0
+move_speed_multiplier = 0.8
+can_ads = true
+ads_fov = 60.0
+ads_spread_multiplier = 0.08
+recoil_pattern = PackedVector2Array(1.9, 0, 2.1, 0.18, 2.2, -0.18)
+base_spread = 0.14
+first_shot_spread = 0.1
+walk_spread = 1.9
+run_spread = 5.4
+air_spread = 9.0
+spread_per_shot = 0.55
+max_fire_spread = 3.4
+sound_key = "shot_heavy_rifle"
+model_color = Color(0.26, 0.28, 0.24, 1)
+accent_color = Color(0.84, 0.72, 0.34, 1)
+body_size = Vector3(0.076, 0.138, 0.56)
+barrel_length = 0.44
+has_stock = true
+has_mag_box = true

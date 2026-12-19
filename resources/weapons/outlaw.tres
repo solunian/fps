@@ -1,0 +1,50 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_gd0dm"]
+
+[resource]
+script = ExtResource("1_gd0dm")
+id = "outlaw"
+display_name = "Outlaw"
+category = 4
+slot = 0
+cost = 2400
+damage = 140.0
+headshot_multiplier = 1.7
+head_dmg_near = 238.0
+body_dmg_near = 140.0
+leg_dmg_near = 119.0
+head_dmg_mid = 238.0
+body_dmg_mid = 140.0
+leg_dmg_mid = 119.0
+head_dmg_far = 238.0
+body_dmg_far = 140.0
+leg_dmg_far = 119.0
+range_mid_m = 50.0
+range_far_m = 120.0
+falloff_start = 50.0
+falloff_end = 120.0
+min_damage_ratio = 1.0
+fire_rate_rpm = 165.0
+magazine_size = 2
+reserve_ammo = 10
+reload_time = 2.3
+equip_time = 1.25
+move_speed_multiplier = 0.78
+can_ads = true
+has_scope = true
+ads_fov = 26.0
+ads_spread_multiplier = 0.02
+recoil_pattern = PackedVector2Array(4.1, 0, 4.4, 0.25)
+base_spread = 3.2
+first_shot_spread = 2.8
+walk_spread = 3.0
+run_spread = 7.2
+air_spread = 10.6
+sound_key = "shot_sniper"
+model_color = Color(0.22, 0.21, 0.23, 1)
+accent_color = Color(0.84, 0.44, 0.28, 1)
+body_size = Vector3(0.088, 0.145, 0.66)
+barrel_length = 0.58
+has_stock = true
+has_scope_mesh = true

@@ -1,0 +1,49 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_lmxah"]
+
+[resource]
+script = ExtResource("1_lmxah")
+id = "odin"
+display_name = "Odin"
+category = 6
+slot = 0
+fire_mode = 1
+cost = 3200
+damage = 38.0
+headshot_multiplier = 2.5
+limb_multiplier = 0.8421052631578947
+head_dmg_near = 95.0
+body_dmg_near = 38.0
+leg_dmg_near = 32.0
+head_dmg_mid = 77.0
+body_dmg_mid = 31.0
+leg_dmg_mid = 26.0
+head_dmg_far = 77.0
+body_dmg_far = 31.0
+leg_dmg_far = 26.0
+min_damage_ratio = 0.8157894736842105
+fire_rate_rpm = 936.0
+magazine_size = 100
+reserve_ammo = 200
+reload_time = 5.0
+equip_time = 1.25
+move_speed_multiplier = 0.72
+can_ads = true
+ads_fov = 78.0
+ads_spread_multiplier = 0.5
+recoil_pattern = PackedVector2Array(0.7, 0, 0.82, -0.28, 0.88, 0.32, 0.82, -0.36, 0.62, 0.38)
+base_spread = 0.8
+first_shot_spread = 0.78
+walk_spread = 1.75
+run_spread = 5.2
+air_spread = 9.2
+spread_per_shot = 0.15
+max_fire_spread = 3.4
+sound_key = "shot_heavy_rifle"
+model_color = Color(0.2, 0.21, 0.25, 1)
+accent_color = Color(0.88, 0.54, 0.22, 1)
+body_size = Vector3(0.11, 0.17, 0.66)
+barrel_length = 0.48
+has_stock = true
+has_mag_box = true

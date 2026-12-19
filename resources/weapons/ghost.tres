@@ -1,0 +1,41 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_rllqr"]
+
+[resource]
+script = ExtResource("1_rllqr")
+id = "ghost"
+display_name = "Ghost"
+cost = 500
+is_silenced = true
+damage = 30.0
+headshot_multiplier = 3.5
+limb_multiplier = 0.8333333333333334
+head_dmg_near = 105.0
+body_dmg_near = 30.0
+leg_dmg_near = 25.0
+head_dmg_mid = 87.0
+body_dmg_mid = 25.0
+leg_dmg_mid = 21.0
+head_dmg_far = 87.0
+body_dmg_far = 25.0
+leg_dmg_far = 21.0
+min_damage_ratio = 0.8333333333333334
+magazine_size = 15
+reserve_ammo = 45
+reload_time = 1.5
+move_speed_multiplier = 0.85
+recoil_pattern = PackedVector2Array(0.75, 0, 0.85, 0.1, 0.95, -0.14, 1, 0.18)
+recoil_recovery_speed = 11.0
+base_spread = 0.34
+first_shot_spread = 0.3
+walk_spread = 0.85
+run_spread = 2.5
+air_spread = 5.4
+spread_per_shot = 0.38
+max_fire_spread = 2.8
+sound_key = "shot_silenced"
+model_color = Color(0.18, 0.2, 0.24, 1)
+accent_color = Color(0.55, 0.6, 0.66, 1)
+body_size = Vector3(0.055, 0.095, 0.25)
+barrel_length = 0.2

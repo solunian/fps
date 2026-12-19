@@ -1,0 +1,50 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_spw1d"]
+
+[resource]
+script = ExtResource("1_spw1d")
+id = "judge"
+display_name = "Judge"
+category = 2
+slot = 0
+fire_mode = 1
+cost = 1850
+damage = 17.0
+headshot_multiplier = 2.0
+limb_multiplier = 0.8235294117647058
+head_dmg_near = 34.0
+body_dmg_near = 17.0
+leg_dmg_near = 14.0
+head_dmg_mid = 20.0
+body_dmg_mid = 10.0
+leg_dmg_mid = 8.0
+head_dmg_far = 14.0
+body_dmg_far = 7.0
+leg_dmg_far = 6.0
+range_mid_m = 10.0
+range_far_m = 15.0
+falloff_start = 10.0
+falloff_end = 15.0
+min_damage_ratio = 0.4117647058823529
+pellets = 12
+max_range = 32.0
+fire_rate_rpm = 210.0
+magazine_size = 5
+reserve_ammo = 15
+reload_time = 2.2
+equip_time = 1.0
+move_speed_multiplier = 0.75
+recoil_pattern = PackedVector2Array(2.6, 0, 2.9, 0.35, 2.9, -0.35)
+base_spread = 2.45
+first_shot_spread = 2.25
+walk_spread = 1.0
+run_spread = 2.8
+air_spread = 5.8
+sound_key = "shot_shotgun"
+model_color = Color(0.26, 0.26, 0.29, 1)
+accent_color = Color(0.75, 0.3, 0.22, 1)
+body_size = Vector3(0.088, 0.135, 0.5)
+barrel_length = 0.36
+has_stock = true
+has_mag_box = true

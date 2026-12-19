@@ -1,0 +1,48 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_ynila"]
+
+[resource]
+script = ExtResource("1_ynila")
+id = "ares"
+display_name = "Ares"
+category = 6
+slot = 0
+fire_mode = 1
+cost = 1600
+damage = 30.0
+headshot_multiplier = 2.4
+limb_multiplier = 0.8333333333333334
+head_dmg_near = 72.0
+body_dmg_near = 30.0
+leg_dmg_near = 25.0
+head_dmg_mid = 67.0
+body_dmg_mid = 28.0
+leg_dmg_mid = 23.0
+head_dmg_far = 67.0
+body_dmg_far = 28.0
+leg_dmg_far = 23.0
+min_damage_ratio = 0.9333333333333333
+fire_rate_rpm = 780.0
+magazine_size = 50
+reserve_ammo = 100
+reload_time = 3.25
+equip_time = 1.25
+move_speed_multiplier = 0.75
+can_ads = true
+ads_fov = 78.0
+recoil_pattern = PackedVector2Array(0.75, 0, 0.85, 0.25, 0.9, -0.3, 0.8, 0.35, 0.65, -0.35)
+base_spread = 0.75
+first_shot_spread = 0.7
+walk_spread = 1.6
+run_spread = 4.8
+air_spread = 8.8
+spread_per_shot = 0.18
+max_fire_spread = 3.2
+sound_key = "shot_heavy_rifle"
+model_color = Color(0.26, 0.28, 0.32, 1)
+accent_color = Color(0.58, 0.66, 0.74, 1)
+body_size = Vector3(0.095, 0.15, 0.58)
+barrel_length = 0.44
+has_stock = true
+has_mag_box = true

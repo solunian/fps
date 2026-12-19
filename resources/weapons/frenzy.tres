@@ -1,0 +1,40 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_7c2j6"]
+
+[resource]
+script = ExtResource("1_7c2j6")
+id = "frenzy"
+display_name = "Frenzy"
+fire_mode = 1
+cost = 450
+limb_multiplier = 0.8461538461538461
+head_dmg_mid = 63.0
+body_dmg_mid = 21.0
+leg_dmg_mid = 17.0
+head_dmg_far = 63.0
+body_dmg_far = 21.0
+leg_dmg_far = 17.0
+range_mid_m = 20.0
+falloff_start = 20.0
+min_damage_ratio = 0.8076923076923077
+fire_rate_rpm = 600.0
+magazine_size = 13
+reserve_ammo = 39
+reload_time = 1.5
+equip_time = 1.0
+move_speed_multiplier = 0.85
+recoil_pattern = PackedVector2Array(0.85, 0, 0.95, 0.25, 1.05, -0.3, 1.05, 0.42, 0.95, -0.42)
+base_spread = 0.55
+first_shot_spread = 0.45
+walk_spread = 0.95
+run_spread = 2.4
+air_spread = 5.2
+spread_per_shot = 0.36
+max_fire_spread = 4.2
+sound_key = "shot_smg"
+model_color = Color(0.27, 0.29, 0.27, 1)
+accent_color = Color(0.88, 0.68, 0.22, 1)
+body_size = Vector3(0.06, 0.1, 0.23)
+barrel_length = 0.12
+has_mag_box = true

@@ -1,0 +1,54 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_bdikn"]
+
+[resource]
+script = ExtResource("1_bdikn")
+id = "bulldog"
+display_name = "Bulldog"
+category = 3
+slot = 0
+fire_mode = 1
+cost = 2050
+damage = 35.0
+headshot_multiplier = 3.2857142857142856
+limb_multiplier = 0.8285714285714286
+head_dmg_near = 115.0
+body_dmg_near = 35.0
+leg_dmg_near = 29.0
+head_dmg_mid = 115.0
+body_dmg_mid = 35.0
+leg_dmg_mid = 29.0
+head_dmg_far = 115.0
+body_dmg_far = 35.0
+leg_dmg_far = 29.0
+range_mid_m = 50.0
+range_far_m = 120.0
+falloff_start = 50.0
+falloff_end = 120.0
+min_damage_ratio = 1.0
+fire_rate_rpm = 600.0
+ads_fire_rate_mult = 0.42
+ads_burst_count = 3
+ads_burst_interval = 0.068
+magazine_size = 24
+reserve_ammo = 72
+reload_time = 2.5
+equip_time = 1.0
+move_speed_multiplier = 0.8
+can_ads = true
+ads_spread_multiplier = 0.42
+recoil_pattern = PackedVector2Array(0.85, 0, 0.95, 0.18, 1.05, -0.2, 1.1, 0.32, 1.02, -0.32, 0.9, 0.28)
+base_spread = 0.34
+first_shot_spread = 0.3
+walk_spread = 1.65
+air_spread = 8.4
+spread_per_shot = 0.26
+max_fire_spread = 3.4
+sound_key = "shot_rifle"
+model_color = Color(0.24, 0.27, 0.25, 1)
+accent_color = Color(0.58, 0.65, 0.52, 1)
+body_size = Vector3(0.075, 0.135, 0.48)
+barrel_length = 0.34
+has_stock = true
+has_mag_box = true

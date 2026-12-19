@@ -1,0 +1,41 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_lb8ox"]
+
+[resource]
+script = ExtResource("1_lb8ox")
+id = "shorty"
+display_name = "Shorty"
+cost = 300
+damage = 11.0
+headshot_multiplier = 2.0
+limb_multiplier = 0.8181818181818182
+head_dmg_near = 22.0
+body_dmg_near = 11.0
+leg_dmg_near = 9.0
+head_dmg_mid = 12.0
+body_dmg_mid = 6.0
+leg_dmg_mid = 5.0
+head_dmg_far = 6.0
+body_dmg_far = 3.0
+leg_dmg_far = 2.0
+range_mid_m = 7.0
+range_far_m = 15.0
+falloff_start = 7.0
+falloff_end = 15.0
+min_damage_ratio = 0.2727272727272727
+pellets = 15
+max_range = 28.0
+fire_rate_rpm = 199.8
+magazine_size = 2
+reserve_ammo = 6
+recoil_pattern = PackedVector2Array(3.4, 0, 3.6, 0.35)
+base_spread = 4.4
+first_shot_spread = 4.2
+walk_spread = 1.0
+run_spread = 2.4
+air_spread = 5.0
+sound_key = "shot_shotgun"
+model_color = Color(0.24, 0.22, 0.2, 1)
+accent_color = Color(0.62, 0.4, 0.24, 1)
+body_size = Vector3(0.074, 0.1, 0.27)

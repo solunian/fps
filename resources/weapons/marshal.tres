@@ -1,0 +1,52 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_ii56g"]
+
+[resource]
+script = ExtResource("1_ii56g")
+id = "marshal"
+display_name = "Marshal"
+category = 4
+slot = 0
+cost = 950
+damage = 101.0
+headshot_multiplier = 2.0
+limb_multiplier = 0.8415841584158416
+head_dmg_near = 202.0
+body_dmg_near = 101.0
+leg_dmg_near = 85.0
+head_dmg_mid = 202.0
+body_dmg_mid = 101.0
+leg_dmg_mid = 85.0
+head_dmg_far = 202.0
+body_dmg_far = 101.0
+leg_dmg_far = 85.0
+range_mid_m = 50.0
+range_far_m = 120.0
+falloff_start = 50.0
+falloff_end = 120.0
+min_damage_ratio = 1.0
+fire_rate_rpm = 90.0
+ads_fire_rate_mult = 0.8
+magazine_size = 5
+reserve_ammo = 15
+reload_time = 2.5
+equip_time = 1.25
+move_speed_multiplier = 0.8
+can_ads = true
+has_scope = true
+ads_fov = 26.0
+ads_spread_multiplier = 0.02
+recoil_pattern = PackedVector2Array(3.2, 0)
+base_spread = 1.4
+first_shot_spread = 1.2
+walk_spread = 2.4
+run_spread = 6.2
+air_spread = 9.8
+sound_key = "shot_sniper"
+model_color = Color(0.25, 0.27, 0.3, 1)
+accent_color = Color(0.38, 0.78, 0.68, 1)
+body_size = Vector3(0.072, 0.13, 0.62)
+barrel_length = 0.56
+has_stock = true
+has_scope_mesh = true

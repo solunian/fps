@@ -1,0 +1,57 @@
+[gd_resource type="Resource" script_class="WeaponResource" format=3]
+
+[ext_resource type="Script" path="res://weapons/weapon_resource.gd" id="1_2ygr7"]
+
+[resource]
+script = ExtResource("1_2ygr7")
+id = "phantom"
+display_name = "Phantom"
+category = 3
+slot = 0
+fire_mode = 1
+cost = 2900
+is_silenced = true
+damage = 39.0
+headshot_multiplier = 4.0
+limb_multiplier = 0.8461538461538461
+head_dmg_near = 156.0
+body_dmg_near = 39.0
+leg_dmg_near = 33.0
+head_dmg_mid = 140.0
+body_dmg_mid = 35.0
+leg_dmg_mid = 30.0
+head_dmg_far = 124.0
+body_dmg_far = 31.0
+leg_dmg_far = 26.0
+range_mid_m = 15.0
+range_far_m = 30.0
+falloff_start = 15.0
+falloff_end = 30.0
+min_damage_ratio = 0.7948717948717948
+fire_rate_rpm = 660.0
+ads_fire_rate_mult = 0.9
+magazine_size = 30
+reserve_ammo = 90
+reload_time = 2.5
+equip_time = 1.0
+move_speed_multiplier = 0.8
+can_ads = true
+ads_spread_multiplier = 0.45
+recoil_pattern = PackedVector2Array(0.82, 0, 0.95, 0.08, 1.08, -0.1, 1.12, 0.18, 1.06, 0.38, 0.92, 0.48, 0.76, 0.38, 0.6, -0.35, 0.48, -0.58, 0.4, -0.62, 0.36, -0.42, 0.32, 0.36)
+recoil_recovery_speed = 9.0
+recoil_reset_delay = 0.16
+base_spread = 0.22
+first_shot_spread = 0.2
+walk_spread = 1.65
+run_spread = 5.0
+air_spread = 8.8
+spread_per_shot = 0.22
+max_fire_spread = 3.0
+spread_recovery_speed = 8.0
+sound_key = "shot_silenced"
+model_color = Color(0.18, 0.21, 0.26, 1)
+accent_color = Color(0.42, 0.64, 0.9, 1)
+body_size = Vector3(0.075, 0.14, 0.54)
+barrel_length = 0.44
+has_stock = true
+has_mag_box = true

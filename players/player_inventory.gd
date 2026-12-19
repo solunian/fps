@@ -1,0 +1,197 @@
+class_name PlayerInventory
+extends Node
+
+signal inventory_changed
+
+# Slot -> weapon dict: {"id": String, "mag": int, "reserve": int}
+var primary: Dictionary = {}
+var secondary: Dictionary = {}
+var melee: Dictionary = {}
+var utility: Dictionary = {
+	GameEnums.UtilityType.SMOKE: 0,
+	GameEnums.UtilityType.FLASH: 0,
+	GameEnums.UtilityType.DISRUPT: 0,
+}
+var has_objective: bool = false
+var active_slot: int = GameEnums.WeaponSlot.SECONDARY
+
+# Track purchases made during the current prep phase for refund support
+var prep_purchases: Array[Dictionary] = []
+
+func reset_default() -> void:
+	primary = {}
+	secondary = _make_weapon_entry(WeaponRegistry.get_default_secondary())
+	melee = _make_weapon_entry(WeaponRegistry.get_default_melee())
+	utility = {
+		GameEnums.UtilityType.SMOKE: 0,
+		GameEnums.UtilityType.FLASH: 0,
+		GameEnums.UtilityType.DISRUPT: 0,
+	}
+	has_objective = false
+	active_slot = GameEnums.WeaponSlot.SECONDARY
+	prep_purchases.clear()
+	inventory_changed.emit()
+
+func refill_for_new_round(retain_weapons: bool) -> void:
+	prep_purchases.clear()
+	if not retain_weapons:
+		reset_default()
+		return
+	# Retained weapons keep their type and get topped up reserve
+	if not primary.is_empty():
+		var w: WeaponResource = WeaponRegistry.get_weapon(str(primary["id"]))
+		if w != null:
+			primary["mag"] = w.magazine_size
+			primary["reserve"] = w.reserve_ammo
+	if secondary.is_empty():
+		secondary = _make_weapon_entry(WeaponRegistry.get_default_secondary())
+	else:
+		var ws: WeaponResource = WeaponRegistry.get_weapon(str(secondary["id"]))
+		if ws != null:
+			secondary["mag"] = ws.magazine_size
+			secondary["reserve"] = ws.reserve_ammo
+	if melee.is_empty():
+		melee = _make_weapon_entry(WeaponRegistry.get_default_melee())
+	if not primary.is_empty():
+		active_slot = GameEnums.WeaponSlot.PRIMARY
+	else:
+		active_slot = GameEnums.WeaponSlot.SECONDARY
+	inventory_changed.emit()
+
+static func _make_weapon_entry(weapon_id: String) -> Dictionary:
+	var w: WeaponResource = WeaponRegistry.get_weapon(weapon_id)
+	if w == null:
+		return {}
+	return {
+		"id": w.id,
+		"mag": w.magazine_size,
+		"reserve": w.reserve_ammo,
+	}
+
+func equip_weapon_id(weapon_id: String, mag_override: int = -1, reserve_override: int = -1, auto_switch: bool = true) -> Dictionary:
+	var w: WeaponResource = WeaponRegistry.get_weapon(weapon_id)
+	if w == null:
+		return {}
+	var entry: Dictionary = {
+		"id": w.id,
+		"mag": mag_override if mag_override >= 0 else w.magazine_size,
+		"reserve": reserve_override if reserve_override >= 0 else w.reserve_ammo,
+	}
+	var previous: Dictionary = {}
+	match w.slot:
+		GameEnums.WeaponSlot.PRIMARY:
+			previous = primary
+			primary = entry
+			if auto_switch:
+				active_slot = GameEnums.WeaponSlot.PRIMARY
+		GameEnums.WeaponSlot.SECONDARY:
+			previous = secondary
+			secondary = entry
+			if auto_switch:
+				active_slot = GameEnums.WeaponSlot.SECONDARY
+		GameEnums.WeaponSlot.MELEE:
+			melee = entry
+			if auto_switch:
+				active_slot = GameEnums.WeaponSlot.MELEE
+	inventory_changed.emit()
+	return previous
+
+func get_slot_entry(slot: int) -> Dictionary:
+	match slot:
+		GameEnums.WeaponSlot.PRIMARY:
+			return primary
+		GameEnums.WeaponSlot.SECONDARY:
+			return secondary
+		GameEnums.WeaponSlot.MELEE:
+			return melee
+		_:
+			return {}
+
+func get_active_entry() -> Dictionary:
+	return get_slot_entry(active_slot)
+
+func get_active_weapon_id() -> String:
+	var e: Dictionary = get_active_entry()
+	return str(e.get("id", ""))
+
+func get_active_weapon() -> WeaponResource:
+	var wid: String = get_active_weapon_id()
+	if wid.is_empty():
+		return null
+	return WeaponRegistry.get_weapon(wid)
+
+func switch_slot(slot: int) -> bool:
+	if slot == active_slot:
+		return false
+	if slot == GameEnums.WeaponSlot.PRIMARY and primary.is_empty():
+		return false
+	if slot == GameEnums.WeaponSlot.SECONDARY and secondary.is_empty():
+		return false
+	if slot == GameEnums.WeaponSlot.MELEE and melee.is_empty():
+		return false
+	if slot == GameEnums.WeaponSlot.OBJECTIVE and not has_objective:
+		return false
+	if slot == GameEnums.WeaponSlot.UTILITY:
+		return false
+	active_slot = slot
+	inventory_changed.emit()
+	return true
+
+func drop_active_weapon() -> Dictionary:
+	if active_slot == GameEnums.WeaponSlot.PRIMARY and not primary.is_empty():
+		var dropped: Dictionary = primary.duplicate()
+		primary = {}
+		active_slot = GameEnums.WeaponSlot.SECONDARY if not secondary.is_empty() else GameEnums.WeaponSlot.MELEE
+		inventory_changed.emit()
+		return dropped
+	if active_slot == GameEnums.WeaponSlot.SECONDARY and not secondary.is_empty():
+		# Allow dropping any sidearm; if empty slot left, switch to primary/melee
+		var dropped: Dictionary = secondary.duplicate()
+		secondary = {}
+		active_slot = GameEnums.WeaponSlot.PRIMARY if not primary.is_empty() else GameEnums.WeaponSlot.MELEE
+		inventory_changed.emit()
+		return dropped
+	return {}
+
+func add_utility(kind: int, amount: int = 1) -> bool:
+	var cur: int = int(utility.get(kind, 0))
+	if cur >= 2:
+		return false
+	utility[kind] = mini(2, cur + amount)
+	inventory_changed.emit()
+	return true
+
+func consume_utility(kind: int) -> bool:
+	var cur: int = int(utility.get(kind, 0))
+	if cur <= 0:
+		return false
+	utility[kind] = cur - 1
+	inventory_changed.emit()
+	return true
+
+func get_utility_count(kind: int) -> int:
+	return int(utility.get(kind, 0))
+
+func to_dict() -> Dictionary:
+	return {
+		"primary": primary.duplicate(),
+		"secondary": secondary.duplicate(),
+		"melee": melee.duplicate(),
+		"utility": utility.duplicate(),
+		"has_objective": has_objective,
+		"active_slot": active_slot,
+	}
+
+func from_dict(d: Dictionary) -> void:
+	primary = (d.get("primary", {}) as Dictionary).duplicate()
+	secondary = (d.get("secondary", {}) as Dictionary).duplicate()
+	melee = (d.get("melee", {}) as Dictionary).duplicate()
+	var u: Dictionary = d.get("utility", {}) as Dictionary
+	utility = {
+		GameEnums.UtilityType.SMOKE: int(u.get(GameEnums.UtilityType.SMOKE, u.get(str(GameEnums.UtilityType.SMOKE), 0))),
+		GameEnums.UtilityType.FLASH: int(u.get(GameEnums.UtilityType.FLASH, u.get(str(GameEnums.UtilityType.FLASH), 0))),
+		GameEnums.UtilityType.DISRUPT: int(u.get(GameEnums.UtilityType.DISRUPT, u.get(str(GameEnums.UtilityType.DISRUPT), 0))),
+	}
+	has_objective = bool(d.get("has_objective", false))
+	active_slot = int(d.get("active_slot", GameEnums.WeaponSlot.SECONDARY))
+	inventory_changed.emit()
