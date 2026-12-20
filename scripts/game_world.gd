@@ -15,16 +15,22 @@ var hud: GameHUD = null
 var players: Dictionary = {} # peer_id -> PlayerController
 var bots: Dictionary = {} # bot_id -> BotController
 var dropped_weapons: Dictionary = {} # drop_id -> DroppedWeapon
+var _active_pings: Dictionary = {} # peer_id -> {"pos": Vector3, "team": int, "ttl": float, "node": Node3D}
 var stats: Dictionary = {} # peer_id -> {"k": int, "d": int, "a": int}
 var assists_ledger: Dictionary = {} # victim_id -> Array[int] (attackers who damaged this round)
 
 # Server/Client runtime
 var _server_time: float = 0.0
+var _render_server_time: float = 0.0
+var _last_snapshot_srv_time: float = -1.0
+var _has_snapshot_clock: bool = false
 var _snap_accum: float = 0.0
 var _next_drop_id: int = 1
 var _local_seq: int = 0
 var _pending_server_inputs: Dictionary = {} # peer_id -> Array[Dictionary]
 var _last_client_seq: Dictionary = {} # peer_id -> int
+var _last_client_input: Dictionary = {} # peer_id -> Dictionary
+var _client_starve_ticks: Dictionary = {} # peer_id -> int
 var _dm_respawn_timers: Dictionary = {} # peer_id -> float
 var _dm_timer: float = 300.0
 var _dm_ended: bool = false
@@ -37,22 +43,38 @@ var _practice_hs: int = 0
 var _practice_last_dmg: float = 0.0
 var _round_kill_streak: Dictionary = {} # peer_id -> kills this round (for 1K..ACE indicator!)
 
-# Spectating
+# Spectating & 3rd-person death camera
 var _spectate_index: int = 0
 var _spectate_camera: Camera3D = null
 var _spectated_id: int = -1
+var _active_spectated_player: PlayerController = null
+var _death_cam_active: bool = false
+var _death_cam_timer: float = 0.0
+var _death_cam_duration: float = 2.0
+var _death_cam_back_dir: Vector3 = Vector3(0.0, 0.0, 1.0)
+var _death_cam_victim_id: int = -1
 
 # UI state
 var _buy_open: bool = false
+var _smoke_tablet_open: bool = false
 var _pause_open: bool = false
-var _scoreboard_open: bool = false
-var _local_death_report: String = ""
 var _settings_open: bool = false
+var _results_open: bool = false
+var _scoreboard_open: bool = false
+var _active_smokes: Array[Node3D] = []
+var _heal_sync_accum: float = 0.0
+var _local_death_report: String = ""
+var _reset_gear_next_round: bool = false
 var _round_end_win_banner: String = ""
 var _round_end_banner_color: Color = Color.WHITE
 
 var _entities_root: Node3D
 var _fx_root: Node3D
+var _minimap_los_timer: float = 0.0
+var _cached_revealed_enemies: Array[Vector3] = []
+var _scoreboard_refresh_timer: float = 0.0
+var _last_scoreboard_open: bool = false
+var _warmup_node: Node3D = null
 
 func _ready() -> void:
 	_entities_root = Node3D.new()
@@ -68,6 +90,7 @@ func _ready() -> void:
 	_setup_managers()
 	_setup_hud()
 	_setup_players()
+	_prewarm_fx()
 
 	if NetworkManager.is_server():
 		if mode.has_rounds():
@@ -76,12 +99,166 @@ func _ready() -> void:
 		elif GameState.game_mode == GameEnums.GameModeType.DEATHMATCH:
 			_dm_timer = GameState.deathmatch_duration
 			_dm_ended = false
-	else:
-		_rpc_request_full_sync.rpc_id(1)
 
 	NetworkManager.peer_disconnected.connect(_on_peer_left)
 	NetworkManager.server_closed.connect(_on_server_closed)
-	_set_mouse_captured(not GameState.is_dedicated_server)
+	NetworkManager.peer_game_world_ready.connect(_on_peer_game_world_ready)
+	NetworkManager.notify_game_world_ready()
+	if NetworkManager.is_server():
+		for ready_pid: int in NetworkManager.get_game_world_peers():
+			_send_full_sync_to(ready_pid)
+	_sync_input_and_mouse()
+
+func _exit_tree() -> void:
+	NetworkManager.notify_game_world_exiting()
+
+func _on_peer_game_world_ready(pid: int) -> void:
+	if not NetworkManager.is_server() or not NetworkManager.is_network_active():
+		return
+	_send_full_sync_to(pid)
+
+func _send_full_sync_to(pid: int) -> void:
+	if not NetworkManager.is_peer_in_game_world(pid):
+		return
+	_rpc_sync_round_state.rpc_id(pid, round_mgr.get_state_dict(), economy_mgr.get_snapshot())
+	for pid_v: Variant in players.keys():
+		var p: PlayerController = players[pid_v] as PlayerController
+		if p == null or not is_instance_valid(p):
+			continue
+		_rpc_player_respawned.rpc_id(pid, p.peer_id, p.global_position, p.aim_yaw, p.inventory.to_dict(), true)
+		_rpc_sync_health.rpc_id(pid, p.peer_id, p.health_comp.health, p.health_comp.armor, p.health_comp.armor_type, p.health_comp.is_alive)
+		if p.peer_id == pid:
+			_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
+
+func _rpc_ready_peers(method: StringName, args: Array = []) -> void:
+	if not NetworkManager.is_server() or not NetworkManager.is_network_active():
+		return
+	var targets: Array[int] = NetworkManager.get_game_world_peers()
+	if targets.is_empty():
+		return
+	var argc: int = args.size()
+	for pid: int in targets:
+		match argc:
+			0:
+				rpc_id(pid, method)
+			1:
+				rpc_id(pid, method, args[0])
+			2:
+				rpc_id(pid, method, args[0], args[1])
+			3:
+				rpc_id(pid, method, args[0], args[1], args[2])
+			4:
+				rpc_id(pid, method, args[0], args[1], args[2], args[3])
+			5:
+				rpc_id(pid, method, args[0], args[1], args[2], args[3], args[4])
+			6:
+				rpc_id(pid, method, args[0], args[1], args[2], args[3], args[4], args[5])
+			7:
+				rpc_id(pid, method, args[0], args[1], args[2], args[3], args[4], args[5], args[6])
+			8:
+				rpc_id(pid, method, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+			9:
+				rpc_id(pid, method, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
+			10:
+				rpc_id(pid, method, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9])
+			11:
+				rpc_id(pid, method, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10])
+			12:
+				rpc_id(pid, method, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11])
+			_:
+				push_error("GameWorld._rpc_ready_peers: unsupported arg count %d for %s" % [argc, method])
+
+func _prewarm_fx() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	# When entering via LoadingScreen, the full staged preload & multi-frame GPU warm-up
+	# runs behind the opaque loading overlay right after _ready().
+	if LoadingScreen != null and LoadingScreen.is_loading:
+		return
+	ImpactFX.prewarm()
+	TracerLine.prewarm()
+	SmokeCloud.prewarm()
+	MollyZone.prewarm()
+	CurveballFlash.prewarm()
+	HealFX.prewarm()
+	DisruptionField.prewarm()
+	UtilityProjectile.prewarm()
+	ObjectiveDevice.prewarm()
+	ObjectiveExplosionFX.prewarm()
+	PlayerVisual.prewarm()
+	FirstPersonViewmodel.prewarm()
+	GameHUD.prewarm()
+
+func prepare_gpu_warmup() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if _warmup_node != null and is_instance_valid(_warmup_node):
+		_warmup_node.queue_free()
+		_warmup_node = null
+
+	var lp: PlayerController = _get_local_player()
+	if lp != null and lp.viewmodel != null:
+		lp.viewmodel.prebuild_weapon_cache()
+		lp.viewmodel.set_warmup_show_all(true)
+	if hud != null:
+		hud.set_warmup_flash(true)
+
+	var cam: Camera3D = lp.camera if (lp != null and lp.camera != null) else _spectate_camera
+	if cam == null:
+		return
+
+	_warmup_node = Node3D.new()
+	_warmup_node.name = "GPUWarmupCluster"
+	cam.add_child(_warmup_node)
+	_warmup_node.position = Vector3(0.0, 0.0, -1.6)
+
+	var mats: Array[Material] = []
+	mats.append_array(ProceduralTextures.get_all_cached_materials())
+	mats.append_array(WeaponModelBuilder.get_sample_materials())
+	mats.append_array(PlayerVisual.get_warmup_materials())
+	mats.append_array(FirstPersonViewmodel.get_warmup_materials())
+	mats.append_array(ImpactFX.get_warmup_materials())
+	mats.append_array(TracerLine.get_warmup_materials())
+	mats.append_array(SmokeCloud.get_warmup_materials())
+	mats.append_array(MollyZone.get_warmup_materials())
+	mats.append_array(CurveballFlash.get_warmup_materials())
+	mats.append_array(HealFX.get_warmup_materials())
+	mats.append_array(DisruptionField.get_warmup_materials())
+	mats.append_array(UtilityProjectile.get_warmup_materials())
+	mats.append_array(ObjectiveDevice.get_warmup_materials())
+	mats.append_array(ObjectiveExplosionFX.get_warmup_materials())
+
+	var quad: QuadMesh = QuadMesh.new()
+	quad.size = Vector2(0.08, 0.08)
+	var seen: Dictionary = {}
+	var idx: int = 0
+	var cols: int = 10
+	for mat: Material in mats:
+		if mat == null or seen.has(mat.get_instance_id()):
+			continue
+		seen[mat.get_instance_id()] = true
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		mi.mesh = quad
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var cx: int = idx % cols
+		var cy: int = idx / cols
+		mi.position = Vector3((float(cx) - 4.5) * 0.045, (float(cy) - 2.5) * 0.045, 0.0)
+		_warmup_node.add_child(mi)
+		idx += 1
+
+func finish_gpu_warmup() -> void:
+	if _warmup_node != null and is_instance_valid(_warmup_node):
+		_warmup_node.queue_free()
+	_warmup_node = null
+	var lp: PlayerController = _get_local_player()
+	if lp != null and lp.viewmodel != null:
+		lp.viewmodel.set_warmup_show_all(false)
+	if hud != null:
+		hud.set_warmup_flash(false)
+
+func on_loading_screen_finished() -> void:
+	_sync_input_and_mouse()
 
 func _setup_mode() -> void:
 	match GameState.game_mode:
@@ -89,6 +266,8 @@ func _setup_mode() -> void:
 			mode = CompetitiveMode.new(false)
 		GameEnums.GameModeType.QUICK_PLAY:
 			mode = CompetitiveMode.new(true)
+		GameEnums.GameModeType.SKIRMISH:
+			mode = SkirmishMode.new()
 		GameEnums.GameModeType.DEATHMATCH:
 			mode = DeathmatchMode.new(false)
 		GameEnums.GameModeType.PRACTICE:
@@ -98,10 +277,8 @@ func _setup_mode() -> void:
 	add_child(mode)
 
 func _load_map() -> void:
-	if GameState.map_name == "arena":
-		map = ArenaMap.new()
-	else:
-		map = WarehouseMap.new()
+	GameState.map_name = MapRegistry.sanitize_map_for_mode(GameState.map_name, GameState.game_mode)
+	map = MapRegistry.create_map(GameState.map_name)
 	map.name = "ActiveMap"
 	add_child(map)
 	for t: Node3D in map.practice_targets:
@@ -131,14 +308,19 @@ func _setup_managers() -> void:
 	obj_device.visible = false
 	_entities_root.add_child(obj_device)
 	obj_mgr.attach_device_node(obj_device)
+	obj_mgr.objective_deploy_started.connect(_on_objective_deploy_started)
 	obj_mgr.objective_deployed.connect(_on_objective_deployed)
+	obj_mgr.objective_disable_started.connect(_on_objective_disable_started)
+	obj_mgr.objective_half_disabled.connect(_on_objective_half_disabled)
 	obj_mgr.objective_disabled.connect(_on_objective_disabled)
 	obj_mgr.objective_detonated.connect(_on_objective_detonated)
 	obj_mgr.objective_beep.connect(_on_objective_beep)
 	obj_mgr.interaction_progress_changed.connect(_on_interact_progress)
 
 	_spectate_camera = Camera3D.new()
-	_spectate_camera.fov = SettingsManager.fov
+	_spectate_camera.keep_aspect = Camera3D.KEEP_WIDTH
+	_spectate_camera.fov = SettingsManager.LOCKED_HORIZONTAL_FOV
+	_spectate_camera.cull_mask &= ~FirstPersonViewmodel.VIEWMODEL_LAYER_BIT
 	_spectate_camera.current = false
 	add_child(_spectate_camera)
 
@@ -154,7 +336,10 @@ func _setup_hud() -> void:
 	hud.purchase_menu.refund_requested.connect(_on_refund_ui)
 	hud.purchase_menu.close_requested.connect(_close_buy_menu)
 	hud.purchase_menu.team_buy_ping.connect(_on_team_buy_ping)
+	hud.smoke_tablet.launch_requested.connect(_on_smoke_tablet_launch)
+	hud.smoke_tablet.cancelled.connect(_close_smoke_tablet)
 	hud.resume_requested.connect(_toggle_pause)
+	hud.respawn_requested.connect(_on_practice_respawn_requested)
 	hud.settings_requested.connect(_open_settings)
 	hud.return_to_lobby_requested.connect(_on_return_to_lobby)
 	hud.quit_to_menu_requested.connect(_on_quit_to_menu)
@@ -168,12 +353,6 @@ func _setup_players() -> void:
 		local_p.inventory.equip_weapon_id("vandal", -1, -1, true)
 		var xf: Transform3D = map.get_spawn_for(GameEnums.Team.ATTACKERS, 0)
 		local_p.respawn_at(xf.origin, xf.basis.get_euler().y, false, true)
-		if GameState.fill_with_bots:
-			_spawn_player_entity(9001, "BOT Target", GameEnums.Team.DEFENDERS, true)
-			var bp: PlayerController = players[9001]
-			bp.inventory.equip_weapon_id("spectre", -1, -1, true)
-			var bxf: Transform3D = map.get_spawn_for(GameEnums.Team.DEFENDERS, 0)
-			bp.respawn_at(bxf.origin, bxf.basis.get_euler().y, false, true)
 		return
 
 	if NetworkManager.players.is_empty() and NetworkManager.is_server():
@@ -207,7 +386,7 @@ func _spawn_player_entity(pid: int, p_name: String, team: int, is_b: bool) -> Pl
 	var p: PlayerController = PlayerController.new()
 	var is_local: bool = (pid == NetworkManager.get_local_peer_id()) and not is_b and not GameState.is_dedicated_server
 	var is_srv: bool = NetworkManager.is_server()
-	p.configure(pid, p_name, team, is_local, is_srv, is_b)
+	p.name = "Player_%d" % pid
 	_entities_root.add_child(p)
 	p.configure(pid, p_name, team, is_local, is_srv, is_b)
 	p.player_fired.connect(_on_player_fired)
@@ -227,52 +406,200 @@ func _spawn_player_entity(pid: int, p_name: String, team: int, is_b: bool) -> Pl
 	return p
 
 func _on_peer_left(pid: int) -> void:
+	if _active_spectated_player != null and _active_spectated_player.peer_id == pid:
+		_active_spectated_player = null
+		_spectated_id = -1
 	if players.has(pid):
 		var p: PlayerController = players[pid] as PlayerController
-		if NetworkManager.is_server() and mode.has_objective() and obj_mgr.carrier_id == pid:
-			obj_mgr.drop_from_player(pid, p.global_position)
+		if NetworkManager.is_server() and mode.has_objective():
+			obj_mgr.cancel_interaction_for_actor(pid)
+			if obj_mgr.carrier_id == pid:
+				obj_mgr.drop_from_player(pid, p.global_position)
 		if is_instance_valid(p):
 			p.queue_free()
 		players.erase(pid)
 		bots.erase(pid)
+	_pending_server_inputs.erase(pid)
+	_last_client_seq.erase(pid)
+	_last_client_input.erase(pid)
+	_client_starve_ticks.erase(pid)
+	_dm_respawn_timers.erase(pid)
+	assists_ledger.erase(pid)
+	stats.erase(pid)
+	_round_kill_streak.erase(pid)
 	if hud != null:
 		hud.push_kill_feed("SYSTEM", "LEFT", NetworkManager.get_player_name(pid), false)
 
 func _on_server_closed(reason: String) -> void:
-	_set_mouse_captured(false)
+	if _buy_open:
+		_close_buy_menu()
+	if _pause_open:
+		_pause_open = false
+		if hud != null:
+			hud.set_pause_visible(false)
+	_results_open = true
+	_sync_input_and_mouse()
 	if hud != null:
 		hud.show_results("DISCONNECTED", reason, true)
+
+func _is_ui_blocking_mouse() -> bool:
+	var loading_active: bool = (LoadingScreen != null and LoadingScreen.is_loading)
+	return loading_active or _pause_open or _buy_open or _smoke_tablet_open or _settings_open or _results_open or GameState.is_dedicated_server
+
+func _sync_input_and_mouse() -> void:
+	var blocked: bool = _is_ui_blocking_mouse()
+	var lp: PlayerController = _get_local_player()
+	if lp != null:
+		var was_blocked: bool = lp.input_blocked
+		lp.input_blocked = blocked
+		if blocked:
+			lp.clear_queued_buttons()
+		elif was_blocked:
+			lp.arm_mouse_button_release_guard()
+	if blocked:
+		_set_mouse_captured(false)
+	else:
+		var vp: Viewport = get_viewport()
+		if vp != null:
+			vp.gui_release_focus()
+		_set_mouse_captured(true)
 
 func _set_mouse_captured(captured: bool) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE)
+	var target_mode: Input.MouseMode = Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE
+	if Input.get_mouse_mode() != target_mode:
+		Input.set_mouse_mode(target_mode)
+		if captured:
+			var lp: PlayerController = _get_local_player()
+			if lp != null:
+				lp.arm_mouse_warp_guard(75)
+				lp.arm_mouse_button_release_guard()
 
-func _unhandled_input(event: InputEvent) -> void:
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		if is_inside_tree() and not _is_ui_blocking_mouse():
+			_sync_input_and_mouse()
+
+func _input(event: InputEvent) -> void:
 	if GameState.is_dedicated_server or hud == null:
 		return
 	if event is InputEventKey:
 		var kev: InputEventKey = event as InputEventKey
+		if not kev.pressed and event.is_action_released("scoreboard"):
+			_scoreboard_open = false
+
+func _unhandled_input(event: InputEvent) -> void:
+	if GameState.is_dedicated_server or hud == null or (LoadingScreen != null and LoadingScreen.is_loading):
+		return
+	# Ability casting intercepts LMB / RMB cleanly when an ability is equipped
+	if event is InputEventMouseButton and not _is_ui_blocking_mouse():
+		var mb_ab: InputEventMouseButton = event as InputEventMouseButton
+		var lp_ab: PlayerController = _get_local_player()
+		if mb_ab.pressed and lp_ab != null and lp_ab.health_comp.is_alive and lp_ab.equipped_ability != GameEnums.UtilityType.NONE:
+			if mb_ab.button_index == MOUSE_BUTTON_LEFT or mb_ab.button_index == MOUSE_BUTTON_RIGHT:
+				var is_left: bool = (mb_ab.button_index == MOUSE_BUTTON_LEFT)
+				var eq: int = lp_ab.equipped_ability
+				if eq == GameEnums.UtilityType.FLASH:
+					_cast_curveball(-1.0 if is_left else 1.0)
+				elif eq == GameEnums.UtilityType.MOLLY:
+					_cast_molly(not is_left)
+				elif eq == GameEnums.UtilityType.HEAL:
+					_cast_heal(is_left)
+				lp_ab.set_equipped_ability(GameEnums.UtilityType.NONE)
+				lp_ab.arm_mouse_button_release_guard()
+				get_viewport().set_input_as_handled()
+				return
+	# Click-to-recapture if OS or alt-tab unlocked the mouse during active gameplay
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.pressed and not _is_ui_blocking_mouse() and Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED:
+			_sync_input_and_mouse()
+			get_viewport().set_input_as_handled()
+			return
+	var is_press_ev: bool = false
+	var kev_code: Key = KEY_NONE
+	if event is InputEventKey:
+		var kev: InputEventKey = event as InputEventKey
 		if kev.pressed and not kev.echo:
-			if event.is_action_pressed("pause"):
-				if _buy_open:
-					_close_buy_menu()
-				elif not _settings_open:
+			is_press_ev = true
+			kev_code = kev.keycode
+	elif event is InputEventMouseButton:
+		var mb_act: InputEventMouseButton = event as InputEventMouseButton
+		if mb_act.pressed:
+			is_press_ev = true
+	if is_press_ev:
+		if event.is_action_pressed("pause"):
+			if _smoke_tablet_open:
+				_close_smoke_tablet()
+			elif _buy_open:
+				_close_buy_menu()
+			else:
+				var lp_esc: PlayerController = _get_local_player()
+				if lp_esc != null and lp_esc.equipped_ability != GameEnums.UtilityType.NONE:
+					lp_esc.set_equipped_ability(GameEnums.UtilityType.NONE)
+				elif not _settings_open and not _results_open:
 					_toggle_pause()
-			elif event.is_action_pressed("buy_menu") and not _pause_open and not _settings_open:
+		elif _smoke_tablet_open and not _pause_open and not _settings_open and not _results_open:
+			if event.is_action_pressed("utility_smoke"):
+				_close_smoke_tablet()
+			elif event.is_action_pressed("slot_primary") or event.is_action_pressed("slot_secondary") or event.is_action_pressed("slot_melee") or event.is_action_pressed("slot_objective"):
+				_close_smoke_tablet()
+			elif event.is_action_pressed("buy_menu"):
+				_close_smoke_tablet()
 				_toggle_buy_menu()
+		elif event.is_action_pressed("buy_menu") and not _pause_open and not _settings_open and not _results_open:
+			_toggle_buy_menu()
+		elif _buy_open and not _pause_open and not _settings_open and not _results_open:
+			if event.is_action_pressed("utility_smoke"):
+				_on_buy_utility_ui(GameEnums.UtilityType.SMOKE)
+			elif event.is_action_pressed("utility_flash"):
+				_on_buy_utility_ui(GameEnums.UtilityType.FLASH)
+			elif event.is_action_pressed("utility_molly"):
+				_on_buy_utility_ui(GameEnums.UtilityType.MOLLY)
+			elif event.is_action_pressed("utility_heal"):
+				_on_buy_utility_ui(GameEnums.UtilityType.HEAL)
+			elif event.is_action_pressed("utility_disrupt"):
+				_on_buy_utility_ui(GameEnums.UtilityType.DISRUPT)
+		elif not _is_ui_blocking_mouse() and _get_local_player_alive():
+			var lp_u: PlayerController = _get_local_player()
+			if event.is_action_pressed("utility_smoke"):
+				if lp_u != null and lp_u.inventory.get_utility_count(GameEnums.UtilityType.SMOKE) > 0:
+					lp_u.set_equipped_ability(GameEnums.UtilityType.NONE)
+					_open_smoke_tablet()
+				else:
+					AudioManager.play_2d("buy_error", -11.0)
+					if hud != null:
+						hud.show_banner("NO SKY SMOKE — BUY WITH [%s]" % SettingsManager.get_keybind_label("buy_menu"), 1.3, UITheme.ACCENT_AMBER)
+			elif event.is_action_pressed("utility_flash"):
+				_toggle_equip_ability(GameEnums.UtilityType.FLASH)
+			elif event.is_action_pressed("utility_molly"):
+				_toggle_equip_ability(GameEnums.UtilityType.MOLLY)
+			elif event.is_action_pressed("utility_heal"):
+				_toggle_equip_ability(GameEnums.UtilityType.HEAL)
+			elif event.is_action_pressed("ping"):
+				_trigger_local_ping()
+			elif GameState.is_offline_practice and kev_code == KEY_V:
+				respawn_local_practice()
 			elif event.is_action_pressed("toggle_netstats"):
 				SettingsManager.show_net_stats = not SettingsManager.show_net_stats
 				SettingsManager.save_settings()
 			elif event.is_action_pressed("scoreboard"):
 				_scoreboard_open = true
-			elif not _get_local_player_alive() and mode.has_rounds():
-				if kev.keycode == KEY_LEFT or kev.keycode == KEY_A:
-					_cycle_spectator(-1)
-				elif kev.keycode == KEY_RIGHT or kev.keycode == KEY_D:
-					_cycle_spectator(1)
-		elif not kev.pressed and event.is_action_released("scoreboard"):
-			_scoreboard_open = false
+		elif GameState.is_offline_practice and kev_code == KEY_V and not _is_ui_blocking_mouse():
+			respawn_local_practice()
+		elif event.is_action_pressed("toggle_netstats"):
+			SettingsManager.show_net_stats = not SettingsManager.show_net_stats
+			SettingsManager.save_settings()
+		elif event.is_action_pressed("scoreboard") and not _is_ui_blocking_mouse():
+			_scoreboard_open = true
+		elif not _get_local_player_alive() and mode.has_rounds() and not _is_ui_blocking_mouse():
+			if kev_code == KEY_LEFT or kev_code == KEY_A:
+				_death_cam_active = false
+				_cycle_spectator(-1)
+			elif kev_code == KEY_RIGHT or kev_code == KEY_D:
+				_death_cam_active = false
+				_cycle_spectator(1)
 
 func _get_local_player() -> PlayerController:
 	return players.get(NetworkManager.get_local_peer_id(), null) as PlayerController
@@ -282,16 +609,43 @@ func _get_local_player_alive() -> bool:
 	return lp != null and lp.health_comp.is_alive
 
 func _toggle_pause() -> void:
+	if _results_open:
+		return
 	_pause_open = not _pause_open
+	if _pause_open:
+		_scoreboard_open = false
 	hud.set_pause_visible(_pause_open)
+	_sync_input_and_mouse()
+
+func _on_practice_respawn_requested() -> void:
+	if _pause_open:
+		_pause_open = false
+		if hud != null:
+			hud.set_pause_visible(false)
+	respawn_local_practice()
+	_sync_input_and_mouse()
+
+func respawn_local_practice() -> void:
+	if not GameState.is_offline_practice or map == null:
+		return
 	var lp: PlayerController = _get_local_player()
-	if lp != null:
-		lp.input_blocked = _pause_open or _buy_open or _settings_open
-	_set_mouse_captured(not (_pause_open or _buy_open or _settings_open))
+	if lp == null:
+		return
+	_dm_respawn_timers.erase(lp.peer_id)
+	_stop_death_cam()
+	var xf: Transform3D = map.get_spawn_for(GameEnums.Team.ATTACKERS, 0)
+	lp.weapon_ctrl.infinite_ammo = GameState.practice_unlimited_ammo
+	lp.respawn_at(xf.origin, xf.basis.get_euler().y, true, true)
+	_local_death_report = ""
+	if hud != null:
+		hud.set_damage_report(false, "")
+		hud.show_banner("RESPAWNED", 1.1, UITheme.ACCENT_TEAL)
 
 func _toggle_buy_menu() -> void:
 	if _buy_open:
 		_close_buy_menu()
+		return
+	if _results_open:
 		return
 	var lp: PlayerController = _get_local_player()
 	if lp == null or not lp.health_comp.is_alive:
@@ -302,33 +656,40 @@ func _toggle_buy_menu() -> void:
 		msg = "Purchases only allowed during Preparation Phase."
 	elif not free_mode and not map.is_in_spawn_area(lp.global_position, lp.team):
 		msg = "Move back inside your spawn area to buy."
+	if _smoke_tablet_open:
+		_close_smoke_tablet()
+	var lp_bm: PlayerController = _get_local_player()
+	if lp_bm != null and lp_bm.equipped_ability != GameEnums.UtilityType.NONE:
+		lp_bm.set_equipped_ability(GameEnums.UtilityType.NONE)
 	_buy_open = true
-	lp.input_blocked = true
-	_set_mouse_captured(false)
-	hud.purchase_menu.open_menu(free_mode, economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), msg)
+	_scoreboard_open = false
+	_sync_input_and_mouse()
+	hud.set_gameplay_hud_visible(false)
+	hud.purchase_menu.open_menu(free_mode, economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), msg, _build_local_buy_state(lp))
+	if not free_mode:
+		hud.purchase_menu.update_phase_timer(round_mgr.phase_timer)
 
 func _close_buy_menu() -> void:
 	_buy_open = false
 	if hud != null:
-		hud.purchase_menu.visible = false
-	var lp: PlayerController = _get_local_player()
-	if lp != null:
-		lp.input_blocked = _pause_open or _settings_open
-	if not _pause_open and not _settings_open:
-		_set_mouse_captured(true)
+		hud.purchase_menu.close_menu()
+		hud.set_gameplay_hud_visible(true)
+	_sync_input_and_mouse()
 
 func _open_settings() -> void:
 	if _settings_open:
 		return
 	_settings_open = true
+	_scoreboard_open = false
+	_sync_input_and_mouse()
 	var sm: SettingsMenu = SettingsMenu.new()
 	sm.closed.connect(func() -> void:
 		_settings_open = false
 		var lp: PlayerController = _get_local_player()
-		if lp != null:
-			lp.input_blocked = _pause_open or _buy_open
-			if lp.camera != null:
-				lp.camera.fov = SettingsManager.fov
+		if lp != null and lp.camera != null and (lp.weapon_ctrl == null or not lp.weapon_ctrl.is_ads):
+			lp.camera.keep_aspect = Camera3D.KEEP_WIDTH
+			lp.camera.fov = SettingsManager.LOCKED_HORIZONTAL_FOV
+		_sync_input_and_mouse()
 	)
 	hud.add_child(sm)
 
@@ -348,7 +709,21 @@ func _on_quit_to_menu() -> void:
 func _on_rematch_pressed() -> void:
 	if not NetworkManager.is_server():
 		return
+	_results_open = false
+	_pause_open = false
+	_buy_open = false
+	_settings_open = false
+	_scoreboard_open = false
+	_dm_respawn_timers.clear()
+	_round_kill_streak.clear()
+	assists_ledger.clear()
+	_local_death_report = ""
+	_reset_gear_next_round = false
 	if hud != null:
+		hud.purchase_menu.close_menu()
+		hud.set_gameplay_hud_visible(true)
+		hud.set_pause_visible(false)
+		hud.set_damage_report(false, "")
 		hud.show_results("", "", false)
 	for pid: int in stats.keys():
 		stats[pid] = {"k": 0, "d": 0, "a": 0}
@@ -363,10 +738,16 @@ func _on_rematch_pressed() -> void:
 		_dm_timer = GameState.deathmatch_duration
 		_dm_ended = false
 		for pid: int in players.keys():
+			var rp: PlayerController = players[pid] as PlayerController
 			var xf: Transform3D = map.get_safe_deathmatch_spawn(_get_alive_positions(pid))
-			(players[pid] as PlayerController).respawn_at(xf.origin, xf.basis.get_euler().y, true, true)
+			rp.respawn_at(xf.origin, xf.basis.get_euler().y, true, true)
+			rp.health_comp.set_armor(GameEnums.ArmorType.HEAVY)
+			if NetworkManager.is_network_active():
+				_rpc_ready_peers(&"_rpc_player_respawned", [pid, xf.origin, xf.basis.get_euler().y, rp.inventory.to_dict(), true])
+				_rpc_ready_peers(&"_rpc_sync_health", [pid, rp.health_comp.health, rp.health_comp.armor, rp.health_comp.armor_type, rp.health_comp.is_alive])
 	if NetworkManager.is_network_active():
-		_rpc_match_restart.rpc()
+		_rpc_ready_peers(&"_rpc_match_restart")
+	_sync_input_and_mouse()
 
 # === FIXED 60HZ SIMULATION LOOP ===
 
@@ -377,6 +758,9 @@ func _physics_process(delta: float) -> void:
 	# On remote clients, interpolate other players BEFORE local prediction so
 	# local player movement collides against their current-tick positions.
 	if not is_srv:
+		if _has_snapshot_clock:
+			_render_server_time += delta
+		var interp_clock: float = _render_server_time if _has_snapshot_clock else _server_time
 		var local_pid: int = NetworkManager.get_local_peer_id()
 		for pid_v: Variant in players.keys():
 			var pid: int = int(pid_v)
@@ -384,7 +768,7 @@ func _physics_process(delta: float) -> void:
 				continue
 			var rp: PlayerController = players[pid] as PlayerController
 			if rp != null and rp.health_comp.is_alive:
-				var sample: Dictionary = rp.interpolator.sample(_server_time)
+				var sample: Dictionary = rp.interpolator.sample(interp_clock)
 				if not sample.is_empty():
 					rp.global_position = sample["pos"] as Vector3
 					rp.aim_yaw = float(sample["yaw"])
@@ -403,18 +787,30 @@ func _physics_process(delta: float) -> void:
 		if is_srv:
 			# Listen server / offline executes directly
 			local_p.frozen_for_prep = (mode.has_rounds() and round_mgr.phase == GameEnums.RoundPhase.PREPARATION)
+			local_p.locked_for_objective = _is_player_locked_for_objective(local_p.peer_id)
 			local_p.simulate_movement(inp, delta, true)
 			local_p.process_actions_and_weapon(inp, delta, _can_fire_now())
 			local_p.last_processed_seq = _local_seq
 		else:
 			# Remote client predicts immediately and sends redundant input packet
 			local_p.frozen_for_prep = (mode.has_rounds() and round_mgr.phase == GameEnums.RoundPhase.PREPARATION)
+			local_p.locked_for_objective = _is_player_locked_for_objective(local_p.peer_id)
 			local_p.simulate_movement(inp, delta, true)
-			local_p.prediction.record(_local_seq, inp, local_p.global_position, local_p.velocity, local_p.is_on_floor(), local_p.is_crouched)
+			local_p.prediction.record(
+				_local_seq,
+				inp,
+				local_p.global_position,
+				local_p.velocity,
+				local_p.is_on_floor(),
+				local_p.is_crouched,
+				delta,
+				local_p.get_prediction_extra_state()
+			)
 			local_p.process_actions_and_weapon(inp, delta, _can_fire_now())
-			var redundant: Array[Dictionary] = local_p.prediction.get_redundant_inputs(3)
-			_rpc_submit_inputs.rpc_id(1, redundant)
-			NetworkManager.diagnostics.record_send(48 * redundant.size())
+			var redundant: Array[Dictionary] = local_p.prediction.get_redundant_inputs(4)
+			if NetworkManager.server_in_game_world:
+				_rpc_submit_inputs.rpc_id(1, redundant)
+				NetworkManager.diagnostics.record_send(48 * redundant.size())
 			NetworkManager.diagnostics.pending_inputs = local_p.prediction.get_pending_count()
 			NetworkManager.diagnostics.reconcile_error_m = local_p.prediction.last_reconcile_error
 			NetworkManager.diagnostics.reconcile_count = local_p.prediction.reconcile_count
@@ -428,6 +824,7 @@ func _physics_process(delta: float) -> void:
 			if p == null or not is_instance_valid(p):
 				continue
 			p.frozen_for_prep = (mode.has_rounds() and round_mgr.phase == GameEnums.RoundPhase.PREPARATION)
+			p.locked_for_objective = _is_player_locked_for_objective(pid)
 			if p.is_bot:
 				var bot: BotController = bots.get(pid, null) as BotController
 				if bot != null:
@@ -437,12 +834,31 @@ func _physics_process(delta: float) -> void:
 			elif pid != NetworkManager.get_local_peer_id():
 				var queue: Array = _pending_server_inputs.get(pid, [])
 				if not queue.is_empty():
-					var cinp: Dictionary = queue.pop_front() as Dictionary
-					p.simulate_movement(cinp, delta, false)
-					p.process_actions_and_weapon(cinp, delta, _can_fire_now())
-					p.last_processed_seq = int(cinp["seq"])
+					# Process 1 tick normally; drain 1 extra tick if queue drifts deep (>5)
+					# to prevent latency buildup and dropped inputs on bursty LAN links.
+					var steps_to_run: int = 2 if queue.size() > 5 else 1
+					for _si: int in range(steps_to_run):
+						if queue.is_empty():
+							break
+						var cinp: Dictionary = queue.pop_front() as Dictionary
+						p.simulate_movement(cinp, delta, false)
+						p.process_actions_and_weapon(cinp, delta, _can_fire_now())
+						p.last_processed_seq = int(cinp["seq"])
+						_last_client_input[pid] = cinp
+					_client_starve_ticks[pid] = 0
 				else:
-					p.simulate_movement(PlayerInput.make_empty(p.last_processed_seq), delta, false)
+					var starve: int = int(_client_starve_ticks.get(pid, 0)) + 1
+					_client_starve_ticks[pid] = starve
+					var prev_inp: Dictionary = _last_client_input.get(pid, {}) as Dictionary
+					var repeat_inp: Dictionary = {
+						"seq": p.last_processed_seq,
+						"mx": float(prev_inp.get("mx", 0.0)) if starve <= 3 else 0.0,
+						"my": float(prev_inp.get("my", 0.0)) if starve <= 3 else 0.0,
+						"yaw": float(prev_inp.get("yaw", p.aim_yaw)),
+						"pitch": float(prev_inp.get("pitch", p.aim_pitch)),
+						"btn": (int(prev_inp.get("btn", 0)) & (PlayerInput.BTN_CROUCH | PlayerInput.BTN_WALK)) if starve <= 3 else 0,
+					}
+					p.simulate_movement(repeat_inp, delta, false)
 
 		lag_comp.record_frame(_server_time, players)
 
@@ -464,6 +880,10 @@ func _physics_process(delta: float) -> void:
 				round_mgr.resolve_round_outcome(att_a, def_a, obj_mgr.state)
 		elif GameState.game_mode == GameEnums.GameModeType.DEATHMATCH and not _dm_ended:
 			_dm_timer = maxf(0.0, _dm_timer - delta)
+			for pid_v: Variant in players.keys():
+				var p_oob: PlayerController = players[pid_v] as PlayerController
+				if p_oob != null and p_oob.health_comp.is_alive and p_oob.global_position.y < -12.0:
+					_dm_respawn_timers[int(pid_v)] = 0.0
 			for pid_v: Variant in _dm_respawn_timers.keys():
 				var pid_i: int = int(pid_v)
 				_dm_respawn_timers[pid_i] = float(_dm_respawn_timers[pid_i]) - delta
@@ -474,23 +894,39 @@ func _physics_process(delta: float) -> void:
 						var rp: PlayerController = players[pid_i] as PlayerController
 						rp.respawn_at(xf.origin, xf.basis.get_euler().y, true, true)
 						rp.health_comp.set_armor(GameEnums.ArmorType.HEAVY)
+						if pid_i == NetworkManager.get_local_peer_id() and hud != null:
+							_local_death_report = ""
+							hud.set_damage_report(false, "")
 						if NetworkManager.is_network_active():
-							_rpc_player_respawned.rpc(pid_i, xf.origin, xf.basis.get_euler().y, rp.inventory.to_dict(), true)
+							_rpc_ready_peers(&"_rpc_player_respawned", [pid_i, xf.origin, xf.basis.get_euler().y, rp.inventory.to_dict(), true])
+							_rpc_ready_peers(&"_rpc_sync_health", [pid_i, rp.health_comp.health, rp.health_comp.armor, rp.health_comp.armor_type, rp.health_comp.is_alive])
 			if _dm_timer <= 0.0:
 				_finish_deathmatch()
 		elif GameState.is_offline_practice:
-			# Practice target bot auto-respawns
+			# Practice range auto-respawn (on death or out-of-bounds fall)
+			var lp_pr: PlayerController = _get_local_player()
+			if lp_pr != null and lp_pr.health_comp.is_alive and lp_pr.global_position.y < -12.0:
+				respawn_local_practice()
 			for pid_v: Variant in _dm_respawn_timers.keys():
 				var pid_i: int = int(pid_v)
 				_dm_respawn_timers[pid_i] = float(_dm_respawn_timers[pid_i]) - delta
 				if float(_dm_respawn_timers[pid_i]) <= 0.0:
 					_dm_respawn_timers.erase(pid_i)
-					if players.has(pid_i):
-						var bxf: Transform3D = map.get_spawn_for(GameEnums.Team.DEFENDERS, 0)
-						(players[pid_i] as PlayerController).respawn_at(bxf.origin, bxf.basis.get_euler().y, false, true)
+					if pid_i == NetworkManager.get_local_peer_id():
+						respawn_local_practice()
+					elif players.has(pid_i):
+						var axf: Transform3D = map.get_spawn_for(GameEnums.Team.ATTACKERS, 0)
+						(players[pid_i] as PlayerController).respawn_at(axf.origin, axf.basis.get_euler().y, false, true)
 
 		# Broadcast 30 Hz world state snapshots to remote clients
 		if NetworkManager.is_network_active():
+			_heal_sync_accum += delta
+			if _heal_sync_accum >= 0.20:
+				_heal_sync_accum = 0.0
+				for pid_h: Variant in players.keys():
+					var ph: PlayerController = players[pid_h] as PlayerController
+					if ph != null and ph.health_comp.is_alive and ph.heal_remaining > 0.0:
+						_rpc_ready_peers(&"_rpc_sync_health", [ph.peer_id, ph.health_comp.health, ph.health_comp.armor, ph.health_comp.armor_type, ph.health_comp.is_alive])
 			_snap_accum += delta
 			if _snap_accum >= 1.0 / 30.0:
 				_snap_accum = 0.0
@@ -500,8 +936,13 @@ func _physics_process(delta: float) -> void:
 
 func _can_fire_now() -> bool:
 	if mode.has_rounds():
-		return round_mgr.phase != GameEnums.RoundPhase.PREPARATION and round_mgr.phase != GameEnums.RoundPhase.MATCH_END
+		return round_mgr.phase != GameEnums.RoundPhase.MATCH_END
 	return not _dm_ended
+
+func _is_player_locked_for_objective(pid: int) -> bool:
+	if not mode.has_objective() or obj_mgr == null:
+		return false
+	return obj_mgr.interact_actor_id == pid and (obj_mgr.state == GameEnums.ObjectiveState.DEPLOYING or obj_mgr.state == GameEnums.ObjectiveState.DISABLING)
 
 func _get_alive_positions(exclude_pid: int) -> Array[Vector3]:
 	var out: Array[Vector3] = []
@@ -523,7 +964,9 @@ func _on_round_start(rnum: int) -> void:
 	assists_ledger.clear()
 	_round_kill_streak.clear()
 	_clear_dropped_weapons()
+	_clear_active_utility_entities()
 	_local_death_report = ""
+	_stop_death_cam()
 
 	# Pick an Attacker to carry the Objective Device
 	var att_ids: Array[int] = []
@@ -535,10 +978,12 @@ func _on_round_start(rnum: int) -> void:
 
 	var att_idx: int = 0
 	var def_idx: int = 0
+	var force_reset: bool = _reset_gear_next_round
+	_reset_gear_next_round = false
 	for pid_v: Variant in players.keys():
 		var pid: int = int(pid_v)
 		var p: PlayerController = players[pid] as PlayerController
-		var retain: bool = (rnum > 1 and p.health_comp.is_alive and not round_mgr.sides_swapped)
+		var retain: bool = (rnum > 1 and p.health_comp.is_alive and not force_reset)
 		var xf: Transform3D
 		if p.team == GameEnums.Team.ATTACKERS:
 			xf = map.get_spawn_for(GameEnums.Team.ATTACKERS, att_idx)
@@ -552,7 +997,8 @@ func _on_round_start(rnum: int) -> void:
 		if p.is_bot:
 			_bot_auto_buy(p)
 		if NetworkManager.is_network_active():
-			_rpc_player_respawned.rpc(pid, xf.origin, xf.basis.get_euler().y, p.inventory.to_dict(), retain)
+			_rpc_ready_peers(&"_rpc_player_respawned", [pid, xf.origin, xf.basis.get_euler().y, p.inventory.to_dict(), retain])
+			_rpc_ready_peers(&"_rpc_sync_health", [pid, p.health_comp.health, p.health_comp.armor, p.health_comp.armor_type, p.health_comp.is_alive])
 
 	obj_mgr.reset_for_round(map.objective_spawn_pos, carrier)
 	_sync_match_meta()
@@ -580,12 +1026,20 @@ func _on_phase_changed(phase: int, _timer: float, _rnum: int) -> void:
 			AudioManager.play_2d("round_start", -6.0)
 	elif phase == GameEnums.RoundPhase.PREPARATION:
 		map.set_barriers_active(true)
+		if NetworkManager.is_server() and obj_mgr != null:
+			obj_mgr.cancel_any_interaction()
 		if hud != null:
+			hud.update_interact(false, "", 0.0, false, -1.0)
 			hud.show_banner("ROUND %d — BUY PHASE (B)" % round_mgr.round_number, 2.5, UITheme.TEXT_MAIN)
 			hud.set_damage_report(false, "")
 			hud.set_spectator(false)
+	elif phase == GameEnums.RoundPhase.ROUND_END or phase == GameEnums.RoundPhase.HALFTIME or phase == GameEnums.RoundPhase.MATCH_END:
+		if NetworkManager.is_server() and obj_mgr != null:
+			obj_mgr.cancel_any_interaction()
+		if hud != null:
+			hud.update_interact(false, "", 0.0, false, -1.0)
 	if NetworkManager.is_server() and NetworkManager.is_network_active():
-		_rpc_sync_round_state.rpc(round_mgr.get_state_dict(), economy_mgr.get_snapshot())
+		_rpc_ready_peers(&"_rpc_sync_round_state", [round_mgr.get_state_dict(), economy_mgr.get_snapshot()])
 
 func _on_round_ended(winner: int, reason: int, att_s: int, def_s: int) -> void:
 	if NetworkManager.is_server():
@@ -612,6 +1066,7 @@ func _on_round_ended(winner: int, reason: int, att_s: int, def_s: int) -> void:
 		AudioManager.play_2d("round_win" if won else "round_loss", -5.0)
 
 func _on_side_swap(_att_s: int, _def_s: int) -> void:
+	_reset_gear_next_round = true
 	if NetworkManager.is_server():
 		var all_ids: Array[int] = []
 		for pid_v: Variant in players.keys():
@@ -625,7 +1080,7 @@ func _on_side_swap(_att_s: int, _def_s: int) -> void:
 		economy_mgr.reset_all(all_ids)
 		if NetworkManager.is_network_active():
 			NetworkManager._rpc_sync_players.rpc(NetworkManager.players)
-			_rpc_side_swap_notify.rpc()
+			_rpc_ready_peers(&"_rpc_side_swap_notify")
 	if hud != null:
 		hud.show_banner("HALFTIME — SIDES SWAPPED", 3.0, Color(1.0, 0.85, 0.30))
 
@@ -634,18 +1089,32 @@ func _on_match_point(team: int) -> void:
 		hud.show_banner("MATCH POINT — %s" % GameEnums.team_name(team).to_upper(), 2.8, Color(1.0, 0.78, 0.24))
 
 func _on_match_ended(winner: int, att_s: int, def_s: int) -> void:
-	_set_mouse_captured(false)
+	if _buy_open:
+		_close_buy_menu()
+	if _pause_open:
+		_pause_open = false
+		if hud != null:
+			hud.set_pause_visible(false)
+	_results_open = true
+	_sync_input_and_mouse()
 	var lp: PlayerController = _get_local_player()
 	var title: String = "VICTORY" if (lp != null and lp.team == winner) else "DEFEAT"
 	var body: String = "%s win the match %d — %d\n\n%s" % [GameEnums.team_name(winner), att_s, def_s, _format_match_summary()]
 	if hud != null:
 		hud.show_results(title, body, true)
 	if NetworkManager.is_server() and NetworkManager.is_network_active():
-		_rpc_match_ended.rpc(winner, att_s, def_s)
+		_rpc_ready_peers(&"_rpc_match_ended", [winner, att_s, def_s])
 
 func _finish_deathmatch() -> void:
 	_dm_ended = true
-	_set_mouse_captured(false)
+	if _buy_open:
+		_close_buy_menu()
+	if _pause_open:
+		_pause_open = false
+		if hud != null:
+			hud.set_pause_visible(false)
+	_results_open = true
+	_sync_input_and_mouse()
 	var best_pid: int = -1
 	var best_k: int = -1
 	for pid_v: Variant in stats.keys():
@@ -657,7 +1126,7 @@ func _finish_deathmatch() -> void:
 	if hud != null:
 		hud.show_results("MATCH COMPLETE", "Winner: %s (%d Kills)\n\n%s" % [wname, best_k, _format_match_summary()], true)
 	if NetworkManager.is_network_active() and NetworkManager.is_server():
-		_rpc_dm_ended.rpc(wname, best_k)
+		_rpc_ready_peers(&"_rpc_dm_ended", [wname, best_k])
 
 func _format_match_summary() -> String:
 	var lines: Array[String] = []
@@ -669,42 +1138,69 @@ func _format_match_summary() -> String:
 
 # === SHOOTING, HITSCAN, & LAG COMPENSATION ===
 
-func _on_player_fired(shooter: PlayerController, w: WeaponResource, origin: Vector3, dirs: PackedVector3Array) -> void:
+func _collect_shot_excludes(shooter: PlayerController) -> Array[RID]:
+	var excludes: Array[RID] = [shooter.get_rid()]
+	for hb: Area3D in [shooter.head_hitbox, shooter.body_hitbox, shooter.limbs_hitbox]:
+		if hb != null:
+			excludes.append(hb.get_rid())
+	# Exclude teammates' hitboxes so friendly fire is impossible and teammates never swallow shots
+	for pid_v: Variant in players.keys():
+		var other: PlayerController = players[pid_v] as PlayerController
+		if other == null or other == shooter or not other.health_comp.is_alive:
+			continue
+		if not GameEnums.can_damage(shooter.team, other.team, shooter.peer_id, other.peer_id):
+			for hb: Area3D in [other.head_hitbox, other.body_hitbox, other.limbs_hitbox]:
+				if hb != null:
+					excludes.append(hb.get_rid())
+	return excludes
+
+func _on_player_fired(shooter: PlayerController, w: WeaponResource, origin: Vector3, dirs: PackedVector3Array, is_alt: bool = false) -> void:
 	if GameState.is_offline_practice and shooter.is_local_player and w.fire_mode != GameEnums.FireMode.MELEE:
 		_practice_shots += dirs.size()
 
-	# Spawn crisp muzzle-origin directional tracer (silenced guns keep tracers subtle for shooter only)
+	# Spawn crisp muzzle-origin directional tracer (silenced guns only) and smoke trail (snipers only), clamped to hit distance so streaks never pierce walls.
 	if not GameState.is_dedicated_server and w.fire_mode != GameEnums.FireMode.MELEE:
-		var muz: Vector3 = shooter.viewmodel.get_muzzle_world_pos() if shooter.is_local_player else origin
-		var t_col: Color = Color(0.95, 0.90, 0.72) if w.is_silenced else Color(1.0, 0.88, 0.50)
-		for d: Vector3 in dirs:
-			TracerLine.spawn(_fx_root, muz, origin + d * minf(w.max_range, 56.0), t_col)
+		var is_sniper: bool = w.category == GameEnums.WeaponCategory.SNIPER
+		if w.is_silenced or is_sniper:
+			var muz: Vector3 = shooter.viewmodel.get_muzzle_world_pos() if shooter.is_local_player else origin
+			var t_col: Color = Color(1.0, 0.95, 0.62)
+			var space_tr: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+			var tr_excl: Array[RID] = _collect_shot_excludes(shooter)
+			for d: Vector3 in dirs:
+				var end_p: Vector3 = origin + d * minf(w.max_range, 60.0)
+				var rq: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_p, GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER | GameEnums.LAYER_HITBOX)
+				rq.collide_with_areas = true
+				rq.collide_with_bodies = true
+				rq.exclude = tr_excl
+				var rhit: Dictionary = space_tr.intersect_ray(rq)
+				if not rhit.is_empty():
+					end_p = rhit["position"] as Vector3
+				if w.is_silenced:
+					TracerLine.spawn(_fx_root, muz, end_p, t_col)
+				if is_sniper:
+					TracerLine.spawn_smoke_trail(_fx_root, muz, end_p, 1.0)
 
 	if NetworkManager.is_server():
 		var rewind_sec: float = 0.0
 		if not shooter.is_bot and shooter.peer_id != NetworkManager.get_local_peer_id():
 			rewind_sec = clampf(float(NetworkManager.get_peer_ping(shooter.peer_id)) * 0.0005, 0.0, LagCompensation.MAX_REWIND_SECONDS)
-		_server_resolve_shot(shooter, w, origin, dirs, rewind_sec)
+		_server_resolve_shot(shooter, w, origin, dirs, rewind_sec, is_alt)
 		if NetworkManager.is_network_active():
-			_rpc_cosmetic_shot.rpc(shooter.peer_id, w.id, origin, dirs)
+			_rpc_ready_peers(&"_rpc_cosmetic_shot", [shooter.peer_id, w.id, origin, dirs, is_alt])
 	elif shooter.is_local_player:
 		# Client sends fired ray info for validation & server-authoritative hitscan (client never declares hits!)
-		_rpc_client_shot.rpc_id(1, w.id, origin, dirs)
+		_rpc_client_shot.rpc_id(1, w.id, origin, dirs, is_alt)
 
-func _server_resolve_shot(shooter: PlayerController, w: WeaponResource, origin: Vector3, dirs: PackedVector3Array, rewind_sec: float) -> void:
+func _server_resolve_shot(shooter: PlayerController, w: WeaponResource, origin: Vector3, dirs: PackedVector3Array, rewind_sec: float, is_alt: bool = false) -> void:
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	lag_comp.execute_rewound(shooter.peer_id, rewind_sec, _server_time, players, func() -> bool:
 		for d: Vector3 in dirs:
 			var nd: Vector3 = d.normalized()
 			var end_p: Vector3 = origin + nd * w.max_range
-			var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_p, GameEnums.LAYER_WORLD | GameEnums.LAYER_HITBOX)
+			var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_p, GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER | GameEnums.LAYER_HITBOX)
 			q.collide_with_areas = true
 			q.collide_with_bodies = true
-			var excludes: Array[RID] = [shooter.get_rid()]
-			for hb: Area3D in [shooter.head_hitbox, shooter.body_hitbox, shooter.limbs_hitbox]:
-				if hb != null:
-					excludes.append(hb.get_rid())
-			q.exclude = excludes
+			q.exclude = _collect_shot_excludes(shooter)
 
 			var hit: Dictionary = space.intersect_ray(q)
 			if hit.is_empty():
@@ -720,7 +1216,9 @@ func _server_resolve_shot(shooter: PlayerController, w: WeaponResource, origin: 
 					var tnode: PracticeTarget = area.get_meta("target_node") as PracticeTarget
 					if tnode != null:
 						var hz: int = int(area.get_meta("hit_zone", GameEnums.HitZone.BODY))
-						var dmg: float = w.compute_damage(dist, hz)
+						var is_alt_melee: bool = is_alt and w.fire_mode == GameEnums.FireMode.MELEE
+						var t_backstab: bool = is_alt_melee and WeaponResource.is_backstab(origin, nd, tnode.global_position, tnode.rotation.y + PI)
+						var dmg: float = w.compute_damage(dist, hz, is_alt_melee, t_backstab)
 						var tkilled: bool = tnode.apply_target_hit(dmg, hz)
 						_practice_hits += 1
 						_practice_last_dmg = dmg
@@ -736,24 +1234,29 @@ func _server_resolve_shot(shooter: PlayerController, w: WeaponResource, origin: 
 							else:
 								AudioManager.play_2d("hit_head" if hz == GameEnums.HitZone.HEAD else "hit_body", -4.0)
 				elif area.has_meta("player_id"):
+					if mode.has_rounds() and round_mgr.phase == GameEnums.RoundPhase.PREPARATION:
+						continue
 					var vid: int = int(area.get_meta("player_id"))
-					if vid != shooter.peer_id and players.has(vid):
+					if players.has(vid):
 						var victim: PlayerController = players[vid] as PlayerController
-						if victim.team != shooter.team or shooter.team == GameEnums.Team.FREE_FOR_ALL:
+						if victim != null and victim.health_comp.is_alive and GameEnums.can_damage(shooter.team, victim.team, shooter.peer_id, vid):
 							var hz: int = int(area.get_meta("hit_zone", GameEnums.HitZone.BODY))
-							var dmg: float = w.compute_damage(dist, hz)
+							var is_alt_melee: bool = is_alt and w.fire_mode == GameEnums.FireMode.MELEE
+							var backstab: bool = is_alt_melee and WeaponResource.is_backstab(origin, nd, victim.global_position, victim.aim_yaw)
+							var dmg: float = w.compute_damage(dist, hz, is_alt_melee, backstab)
+							victim.record_hit_momentum(nd, _compute_kill_impulse(w, hz), hz)
 							var res: Dictionary = victim.health_comp.apply_damage(dmg, shooter.peer_id, w.id, hz)
 							shooter.health_comp.record_damage_dealt(vid, float(res["applied"]), hz)
 							_record_assist(vid, shooter.peer_id)
 							_notify_hit_confirm(shooter.peer_id, hz == GameEnums.HitZone.HEAD, bool(res["killed"]))
 							if NetworkManager.is_network_active():
-								_rpc_sync_health.rpc(vid, victim.health_comp.health, victim.health_comp.armor, victim.health_comp.armor_type, victim.health_comp.is_alive)
-								_rpc_spawn_impact.rpc(hit_pos, hit_normal, true)
+								_rpc_ready_peers(&"_rpc_sync_health", [vid, victim.health_comp.health, victim.health_comp.armor, victim.health_comp.armor_type, victim.health_comp.is_alive])
+								_rpc_ready_peers(&"_rpc_spawn_impact", [hit_pos, hit_normal, true])
 							elif not GameState.is_dedicated_server:
 								ImpactFX.spawn_decal(_fx_root, hit_pos, hit_normal, true)
 			else:
 				if NetworkManager.is_network_active():
-					_rpc_spawn_impact.rpc(hit_pos, hit_normal, false)
+					_rpc_ready_peers(&"_rpc_spawn_impact", [hit_pos, hit_normal, false])
 				elif not GameState.is_dedicated_server:
 					ImpactFX.spawn_decal(_fx_root, hit_pos, hit_normal, false)
 					AudioManager.play_3d("impact", hit_pos, -12.0, randf_range(0.9, 1.15), 25.0)
@@ -776,6 +1279,31 @@ func _notify_hit_confirm(shooter_id: int, is_hs: bool, killed: bool) -> void:
 		if sp != null and not sp.is_bot:
 			_rpc_hit_confirm.rpc_id(shooter_id, is_hs, killed)
 
+func _compute_kill_impulse(w: WeaponResource, hit_zone: int) -> float:
+	if w == null:
+		return 3.8
+	var base: float = 3.8
+	match w.category:
+		GameEnums.WeaponCategory.SNIPER:
+			base = 7.2 if w.id == "operator" else 5.8
+		GameEnums.WeaponCategory.SHOTGUN:
+			base = 6.2
+		GameEnums.WeaponCategory.HEAVY:
+			base = 5.0
+		GameEnums.WeaponCategory.RIFLE:
+			base = 4.6
+		GameEnums.WeaponCategory.SMG:
+			base = 3.6
+		GameEnums.WeaponCategory.SIDEARM:
+			base = 3.2
+		GameEnums.WeaponCategory.MELEE:
+			base = 2.6
+	if hit_zone == GameEnums.HitZone.HEAD:
+		base *= 1.25
+	elif hit_zone == GameEnums.HitZone.LIMBS:
+		base *= 0.85
+	return base
+
 func _on_player_died(victim_id: int, attacker_id: int, weapon_id: String, hit_zone: int) -> void:
 	if not NetworkManager.is_server():
 		return
@@ -783,10 +1311,26 @@ func _on_player_died(victim_id: int, attacker_id: int, weapon_id: String, hit_zo
 	if victim == null:
 		return
 
-	# Drop objective device if carrying
-	if mode.has_objective() and obj_mgr.carrier_id == victim_id:
-		victim.inventory.has_objective = false
-		obj_mgr.drop_from_player(victim_id, victim.global_position)
+	var death_hit_dir: Vector3 = victim._last_hit_dir
+	var death_vel: Vector3 = victim.velocity
+	var death_impulse: float = victim._last_hit_impulse
+	var is_hs_anim: bool = (hit_zone == GameEnums.HitZone.HEAD)
+	if death_impulse <= 0.0 and death_hit_dir.length_squared() < 0.0001:
+		var attacker_p: PlayerController = players.get(attacker_id, null) as PlayerController
+		if attacker_p != null and attacker_p != victim:
+			var from_att: Vector3 = victim.global_position - attacker_p.global_position
+			from_att.y = 0.0
+			if from_att.length_squared() > 0.01:
+				death_hit_dir = from_att.normalized()
+				death_impulse = _compute_kill_impulse(WeaponRegistry.get_weapon(weapon_id), hit_zone)
+	victim.trigger_death_animation(death_hit_dir, death_vel, death_impulse, is_hs_anim)
+
+	# Cancel any active plant/defuse interaction (preserves half-defuse checkpoint!) and drop device if carrying
+	if mode.has_objective():
+		obj_mgr.cancel_interaction_for_actor(victim_id)
+		if obj_mgr.carrier_id == victim_id:
+			victim.inventory.has_objective = false
+			obj_mgr.drop_from_player(victim_id, victim.global_position)
 
 	# Drop primary weapon into world
 	if mode.has_rounds() and not victim.inventory.primary.is_empty():
@@ -821,9 +1365,15 @@ func _on_player_died(victim_id: int, attacker_id: int, weapon_id: String, hit_zo
 			_round_kill_streak[attacker_id] = stk
 			hud.kill_indicator.trigger_kill(stk, is_hs, vname)
 			AudioManager.play_kill_streak(stk)
+	if victim_id == NetworkManager.get_local_peer_id():
+		if _buy_open:
+			_close_buy_menu()
+		if _smoke_tablet_open:
+			_close_smoke_tablet()
+		_start_death_cam(victim, attacker_id, death_hit_dir)
 	if NetworkManager.is_network_active():
-		_rpc_kill_event.rpc(attacker_id, victim_id, kname, wname, vname, is_hs, stats, victim.health_comp.received_from, victim.health_comp.dealt_to)
-	elif victim_id == NetworkManager.get_local_peer_id():
+		_rpc_ready_peers(&"_rpc_kill_event", [attacker_id, victim_id, kname, wname, vname, is_hs, stats, victim.health_comp.received_from, victim.health_comp.dealt_to, death_hit_dir, death_vel, death_impulse])
+	if victim_id == NetworkManager.get_local_peer_id():
 		_show_local_damage_report(victim.health_comp.received_from, victim.health_comp.dealt_to)
 
 	# Deathmatch / Practice respawn timers
@@ -831,8 +1381,8 @@ func _on_player_died(victim_id: int, attacker_id: int, weapon_id: String, hit_zo
 		_dm_respawn_timers[victim_id] = 2.2
 		if attacker_id != victim_id and int(stats.get(attacker_id, {}).get("k", 0)) >= GameState.deathmatch_score_limit:
 			_finish_deathmatch()
-	elif GameState.is_offline_practice and victim_id != 1:
-		_dm_respawn_timers[victim_id] = 2.0
+	elif GameState.is_offline_practice:
+		_dm_respawn_timers[victim_id] = 1.5
 
 func _show_local_damage_report(received: Dictionary, dealt: Dictionary) -> void:
 	if hud == null:
@@ -851,19 +1401,19 @@ func _show_local_damage_report(received: Dictionary, dealt: Dictionary) -> void:
 
 # === DROPPED WEAPONS, UTILITY, & OBJECTIVE ===
 
-func _on_player_dropped_weapon(_p: PlayerController, entry: Dictionary, pos: Vector3, impulse: Vector3) -> void:
+func _on_player_dropped_weapon(p: PlayerController, entry: Dictionary, pos: Vector3, impulse: Vector3) -> void:
 	if NetworkManager.is_server():
-		_spawn_dropped_weapon(entry, pos, impulse)
+		_spawn_dropped_weapon(entry, pos, impulse, p.peer_id if p != null else -1)
 
-func _spawn_dropped_weapon(entry: Dictionary, pos: Vector3, impulse: Vector3) -> void:
+func _spawn_dropped_weapon(entry: Dictionary, pos: Vector3, impulse: Vector3, dropper_id: int = -1) -> void:
 	var did: int = _next_drop_id
 	_next_drop_id += 1
 	var dw: DroppedWeapon = DroppedWeapon.new()
 	_entities_root.add_child(dw)
-	dw.setup(did, str(entry["id"]), int(entry["mag"]), int(entry["reserve"]), pos, impulse)
+	dw.setup(did, str(entry["id"]), int(entry["mag"]), int(entry["reserve"]), pos, impulse, dropper_id)
 	dropped_weapons[did] = dw
 	if NetworkManager.is_network_active():
-		_rpc_spawn_drop.rpc(did, str(entry["id"]), int(entry["mag"]), int(entry["reserve"]), pos, impulse)
+		_rpc_ready_peers(&"_rpc_spawn_drop", [did, str(entry["id"]), int(entry["mag"]), int(entry["reserve"]), pos, impulse])
 
 func _clear_dropped_weapons() -> void:
 	for did_v: Variant in dropped_weapons.keys():
@@ -872,71 +1422,401 @@ func _clear_dropped_weapons() -> void:
 			n.queue_free()
 	dropped_weapons.clear()
 	if NetworkManager.is_network_active() and NetworkManager.is_server():
-		_rpc_clear_drops.rpc()
+		_rpc_ready_peers(&"_rpc_clear_drops")
 
 func _on_player_threw_utility(p: PlayerController, kind: int, origin: Vector3, dir: Vector3) -> void:
 	if not NetworkManager.is_server():
+		return
+	if kind == GameEnums.UtilityType.HEAL:
+		p.apply_heal_over_time(100.0, 4.0)
+		_spawn_heal_fx_node(p.peer_id)
+		if NetworkManager.is_network_active():
+			_rpc_ready_peers(&"_rpc_spawn_heal_fx", [p.peer_id])
+			if p.peer_id != 1:
+				_rpc_sync_inventory.rpc_id(p.peer_id, p.inventory.to_dict())
+		return
+	if kind == GameEnums.UtilityType.FLASH:
+		_server_spawn_curveball(p.peer_id, origin, dir, -1.0)
+		if NetworkManager.is_network_active():
+			_rpc_ready_peers(&"_rpc_spawn_curveball", [p.peer_id, origin, dir, -1.0])
+			if p.peer_id != 1:
+				_rpc_sync_inventory.rpc_id(p.peer_id, p.inventory.to_dict())
 		return
 	var proj: UtilityProjectile = UtilityProjectile.new()
 	_entities_root.add_child(proj)
 	proj.setup(kind, p.peer_id, origin, dir)
 	proj.detonated.connect(_on_utility_detonated)
 	if NetworkManager.is_network_active():
-		_rpc_spawn_utility_fx.rpc(kind, p.peer_id, origin, dir)
+		_rpc_ready_peers(&"_rpc_spawn_utility_fx", [kind, p.peer_id, origin, dir])
+		if p.peer_id != 1:
+			_rpc_sync_inventory.rpc_id(p.peer_id, p.inventory.to_dict())
 
-func _on_utility_detonated(kind: int, pos: Vector3, _thrower_id: int) -> void:
+func _clear_active_utility_entities() -> void:
+	_active_smokes.clear()
+	if _entities_root != null:
+		for child: Node in _entities_root.get_children():
+			if child is SmokeCloud or child is MollyZone or child is DisruptionField or child is CurveballFlash or child is UtilityProjectile or child is HealFX:
+				child.queue_free()
+	if _smoke_tablet_open:
+		_close_smoke_tablet()
+
+func _toggle_equip_ability(utype: int) -> void:
+	var lp: PlayerController = _get_local_player()
+	if lp == null or not lp.health_comp.is_alive:
+		return
+	if lp.equipped_ability == utype:
+		lp.set_equipped_ability(GameEnums.UtilityType.NONE)
+		return
+	if lp.inventory.get_utility_count(utype) <= 0:
+		AudioManager.play_2d("buy_error", -11.0)
+		if hud != null:
+			hud.show_banner("NO %s — BUY WITH [B]" % GameEnums.utility_name(utype).to_upper(), 1.3, UITheme.ACCENT_AMBER)
+		return
+	lp.set_equipped_ability(utype)
+	AudioManager.play_2d("switch", -6.0, 1.15)
+
+func _open_smoke_tablet() -> void:
+	var lp: PlayerController = _get_local_player()
+	if lp == null or not lp.health_comp.is_alive or hud == null:
+		return
+	var charges: int = lp.inventory.get_utility_count(GameEnums.UtilityType.SMOKE)
+	if charges <= 0:
+		return
+	_smoke_tablet_open = true
+	_scoreboard_open = false
+	_sync_input_and_mouse()
+	var mates: Array[Dictionary] = []
+	for pid_v: Variant in players.keys():
+		var p: PlayerController = players[pid_v] as PlayerController
+		if p != null and p != lp and p.team == lp.team and lp.team != GameEnums.Team.FREE_FOR_ALL:
+			mates.append({"pos": p.global_position, "alive": p.health_comp.is_alive, "name": p.player_name})
+	hud.smoke_tablet.open_tablet(map, charges, lp.global_position, lp.aim_yaw, mates, _collect_active_smoke_positions())
+
+func _close_smoke_tablet() -> void:
+	_smoke_tablet_open = false
+	if hud != null:
+		hud.smoke_tablet.close_tablet()
+	_sync_input_and_mouse()
+
+func _collect_active_smoke_positions() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for i: int in range(_active_smokes.size() - 1, -1, -1):
+		var s: Node3D = _active_smokes[i]
+		if s == null or not is_instance_valid(s):
+			_active_smokes.remove_at(i)
+		else:
+			out.append(s.global_position)
+	return out
+
+func _on_smoke_tablet_launch(positions: Array[Vector3]) -> void:
+	_smoke_tablet_open = false
+	_sync_input_and_mouse()
+	if positions.is_empty():
+		return
+	if NetworkManager.is_server():
+		_server_cast_smoke(NetworkManager.get_local_peer_id(), positions)
+	else:
+		_rpc_request_cast_smoke.rpc_id(1, positions)
+
+func _ground_smoke_pos(raw_pos: Vector3) -> Vector3:
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(Vector3(raw_pos.x, 28.0, raw_pos.z), Vector3(raw_pos.x, -4.0, raw_pos.z), GameEnums.LAYER_WORLD)
+	var hit: Dictionary = space.intersect_ray(q)
+	if not hit.is_empty():
+		return hit["position"] as Vector3
+	return Vector3(raw_pos.x, 0.0, raw_pos.z)
+
+func _spawn_smoke_node(pos: Vector3, sky_drop: bool = true) -> void:
+	var sc: SmokeCloud = SmokeCloud.new()
+	_entities_root.add_child(sc)
+	sc.setup(pos, 4.2, 16.0, sky_drop)
+	_active_smokes.append(sc)
+
+func _server_cast_smoke(pid: int, raw_positions: Array) -> void:
+	var p: PlayerController = players.get(pid, null) as PlayerController
+	if p == null or not p.health_comp.is_alive:
+		return
+	var final_positions: Array[Vector3] = []
+	for pv: Variant in raw_positions:
+		if final_positions.size() >= 3:
+			break
+		if not (pv is Vector3):
+			continue
+		if not p.inventory.consume_utility(GameEnums.UtilityType.SMOKE):
+			break
+		var rp: Vector3 = pv as Vector3
+		var d2: Vector2 = Vector2(rp.x - p.global_position.x, rp.z - p.global_position.z)
+		if d2.length() > SmokeTabletUI.MAX_DEPLOY_RANGE + 1.0:
+			d2 = d2.normalized() * SmokeTabletUI.MAX_DEPLOY_RANGE
+			rp = Vector3(p.global_position.x + d2.x, rp.y, p.global_position.z + d2.y)
+		var gp: Vector3 = _ground_smoke_pos(rp)
+		_spawn_smoke_node(gp, true)
+		final_positions.append(gp)
+	if not final_positions.is_empty() and NetworkManager.is_network_active():
+		_rpc_ready_peers(&"_rpc_spawn_smoke", [final_positions])
+		if pid != 1:
+			_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
+
+func _cast_curveball(curve_dir: float) -> void:
+	var lp: PlayerController = _get_local_player()
+	if lp == null or not lp.health_comp.is_alive:
+		return
+	var fwd: Vector3 = -lp.get_aim_basis().z.normalized()
+	var origin: Vector3 = lp.get_eye_position() + fwd * 0.55
+	if NetworkManager.is_server():
+		_server_cast_curveball(lp.peer_id, origin, fwd, curve_dir)
+	else:
+		_rpc_request_cast_curveball.rpc_id(1, origin, fwd, curve_dir)
+
+func _server_spawn_curveball(thrower_id: int, origin: Vector3, dir: Vector3, curve_dir: float) -> void:
+	var cb: CurveballFlash = CurveballFlash.new()
+	_entities_root.add_child(cb)
+	cb.setup(thrower_id, origin, dir, curve_dir)
+	cb.detonated.connect(func(pos: Vector3, tid: int) -> void: _on_utility_detonated(GameEnums.UtilityType.FLASH, pos, tid))
+
+func _server_cast_curveball(pid: int, origin: Vector3, dir: Vector3, curve_dir: float) -> void:
+	var p: PlayerController = players.get(pid, null) as PlayerController
+	if p == null or not p.health_comp.is_alive:
+		return
+	if origin.distance_to(p.get_eye_position()) > 2.5:
+		origin = p.get_eye_position()
+	if not p.inventory.consume_utility(GameEnums.UtilityType.FLASH):
+		return
+	_server_spawn_curveball(pid, origin, dir.normalized(), curve_dir)
+	if NetworkManager.is_network_active():
+		_rpc_ready_peers(&"_rpc_spawn_curveball", [pid, origin, dir.normalized(), curve_dir])
+		if pid != 1:
+			_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
+
+func _cast_molly(is_lob: bool = false) -> void:
+	var lp: PlayerController = _get_local_player()
+	if lp == null or not lp.health_comp.is_alive:
+		return
+	var fwd: Vector3 = -lp.get_aim_basis().z.normalized()
+	var origin: Vector3 = lp.get_eye_position() + fwd * 0.55
+	if NetworkManager.is_server():
+		_server_cast_molly(lp.peer_id, origin, fwd, is_lob)
+	else:
+		_rpc_request_cast_molly.rpc_id(1, origin, fwd, is_lob)
+
+func _server_cast_molly(pid: int, origin: Vector3, dir: Vector3, is_lob: bool = false) -> void:
+	var p: PlayerController = players.get(pid, null) as PlayerController
+	if p == null or not p.health_comp.is_alive:
+		return
+	if origin.distance_to(p.get_eye_position()) > 2.5:
+		origin = p.get_eye_position()
+	if not p.inventory.consume_utility(GameEnums.UtilityType.MOLLY):
+		return
+	var proj: UtilityProjectile = UtilityProjectile.new()
+	_entities_root.add_child(proj)
+	proj.setup(GameEnums.UtilityType.MOLLY, pid, origin, dir.normalized(), is_lob)
+	proj.detonated.connect(_on_utility_detonated)
+	if NetworkManager.is_network_active():
+		_rpc_ready_peers(&"_rpc_spawn_utility_fx", [GameEnums.UtilityType.MOLLY, pid, origin, dir.normalized(), is_lob])
+		if pid != 1:
+			_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
+
+func _find_healable_ally(caster: PlayerController) -> PlayerController:
+	if caster == null or caster.team == GameEnums.Team.FREE_FOR_ALL:
+		return null
+	var eye: Vector3 = caster.get_eye_position()
+	var fwd: Vector3 = -caster.get_aim_basis().z.normalized()
+	var best: PlayerController = null
+	var best_score: float = 0.88 # ~28 degree cone
+	for pid_v: Variant in players.keys():
+		var other: PlayerController = players[pid_v] as PlayerController
+		if other == null or other == caster or not other.health_comp.is_alive:
+			continue
+		if other.team != caster.team or other.health_comp.health >= other.health_comp.max_health - 0.5:
+			continue
+		var to_other: Vector3 = other.get_eye_position() - eye
+		var dist: float = to_other.length()
+		if dist > 18.0 or dist < 0.01:
+			continue
+		var dot_v: float = fwd.dot(to_other / dist)
+		if dot_v > best_score:
+			best_score = dot_v
+			best = other
+	return best
+
+func _cast_heal(prefer_ally: bool) -> void:
+	var lp: PlayerController = _get_local_player()
+	if lp == null or not lp.health_comp.is_alive:
+		return
+	var target: PlayerController = lp
+	if prefer_ally:
+		var ally: PlayerController = _find_healable_ally(lp)
+		if ally != null:
+			target = ally
+	var target_id: int = target.peer_id
+	if NetworkManager.is_server():
+		_server_cast_heal(lp.peer_id, target_id)
+	else:
+		_rpc_request_cast_heal.rpc_id(1, target_id)
+
+func _spawn_heal_fx_node(target_id: int) -> void:
+	var tp: PlayerController = players.get(target_id, null) as PlayerController
+	if tp == null or not is_instance_valid(tp):
+		return
+	var fx: HealFX = HealFX.new()
+	_entities_root.add_child(fx)
+	fx.setup(tp, 4.0)
+	if not GameState.is_dedicated_server:
+		AudioManager.play_3d("heal_cast", tp.global_position, -1.0, 1.0, 35.0)
+
+func _server_cast_heal(pid: int, target_id: int) -> void:
+	var caster: PlayerController = players.get(pid, null) as PlayerController
+	var target: PlayerController = players.get(target_id, null) as PlayerController
+	if caster == null or not caster.health_comp.is_alive:
+		return
+	if target == null or not target.health_comp.is_alive:
+		target = caster
+	if target != caster:
+		if target.team != caster.team or caster.global_position.distance_to(target.global_position) > 20.0:
+			target = caster
+	# Don't waste heal orb if target is already full HP
+	if target.health_comp.health >= target.health_comp.max_health - 0.5:
+		if caster.health_comp.health < caster.health_comp.max_health - 0.5:
+			target = caster
+		else:
+			if pid == NetworkManager.get_local_peer_id() and hud != null:
+				hud.show_banner("ALREADY AT FULL HP", 1.2, UITheme.ACCENT_TEAL)
+			return
+	if not caster.inventory.consume_utility(GameEnums.UtilityType.HEAL):
+		return
+	target.apply_heal_over_time(100.0, 4.0)
+	_spawn_heal_fx_node(target.peer_id)
+	if NetworkManager.is_network_active():
+		_rpc_ready_peers(&"_rpc_spawn_heal_fx", [target.peer_id])
+		if pid != 1:
+			_rpc_sync_inventory.rpc_id(pid, caster.inventory.to_dict())
+
+func _on_utility_detonated(kind: int, pos: Vector3, thrower_id: int) -> void:
+	var thrower: PlayerController = players.get(thrower_id, null) as PlayerController
+	var thrower_team: int = thrower.team if thrower != null else GameEnums.Team.NONE
 	match kind:
 		GameEnums.UtilityType.SMOKE:
-			var sc: SmokeCloud = SmokeCloud.new()
-			_entities_root.add_child(sc)
-			sc.setup(pos)
-			if not GameState.is_dedicated_server:
-				AudioManager.play_3d("smoke_pop", pos, -2.0, 1.0, 45.0)
+			_spawn_smoke_node(pos, false)
 		GameEnums.UtilityType.DISRUPT:
 			var df: DisruptionField = DisruptionField.new()
 			_entities_root.add_child(df)
-			df.setup(pos)
+			df.setup(pos, 4.5, 7.5, thrower_id, thrower_team)
 			if not GameState.is_dedicated_server:
 				AudioManager.play_3d("disrupt_pop", pos, -2.0, 1.0, 45.0)
+		GameEnums.UtilityType.MOLLY:
+			var mz: MollyZone = MollyZone.new()
+			_entities_root.add_child(mz)
+			mz.setup(pos, 4.2, 5.0, thrower_id, thrower_team)
+			if NetworkManager.is_server():
+				mz.set_damage_targets(players, map.practice_targets if map != null else [])
+				mz.player_burned.connect(func(vid: int, _amt: float, att_id: int) -> void:
+					_record_assist(vid, att_id)
+					var vp: PlayerController = players.get(vid, null) as PlayerController
+					if vp != null:
+						_notify_hit_confirm(att_id, false, not vp.health_comp.is_alive)
+						if NetworkManager.is_network_active():
+							_rpc_ready_peers(&"_rpc_sync_health", [vid, vp.health_comp.health, vp.health_comp.armor, vp.health_comp.armor_type, vp.health_comp.is_alive])
+				)
+				mz.player_self_healed.connect(func(pid_h: int, _amt: float) -> void:
+					var hp_p: PlayerController = players.get(pid_h, null) as PlayerController
+					if hp_p != null:
+						hp_p.heal_glow = 0.14
+						if NetworkManager.is_network_active():
+							_rpc_ready_peers(&"_rpc_sync_health", [pid_h, hp_p.health_comp.health, hp_p.health_comp.armor, hp_p.health_comp.armor_type, hp_p.health_comp.is_alive])
+				)
+				mz.target_burned.connect(func(_tn: Node3D, amt: float, killed: bool) -> void:
+					_practice_hits += 1
+					_practice_last_dmg = amt
+					if hud != null and thrower_id == NetworkManager.get_local_peer_id():
+						hud.crosshair.trigger_hitmarker(false)
+						if killed:
+							var t_stk: int = (int(_round_kill_streak.get(1, 0)) % 5) + 1
+							_round_kill_streak[1] = t_stk
+							hud.kill_indicator.trigger_kill(t_stk, false, "TARGET")
+							AudioManager.play_kill_streak(t_stk)
+				)
+			if not GameState.is_dedicated_server:
+				AudioManager.play_3d("molly_pop", pos, -1.0, 1.0, 48.0)
 		GameEnums.UtilityType.FLASH:
 			if not GameState.is_dedicated_server:
 				AudioManager.play_3d("flash_pop", pos, 0.0, 1.0, 50.0)
-			var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-			for pid_v: Variant in players.keys():
-				var p: PlayerController = players[pid_v] as PlayerController
-				if not p.health_comp.is_alive:
-					continue
-				var d: float = p.get_eye_position().distance_to(pos)
-				if d > 24.0:
-					continue
-				var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(p.get_eye_position(), pos, GameEnums.LAYER_WORLD)
-				if not space.intersect_ray(q).is_empty():
-					continue
-				var to_flash: Vector3 = (pos - p.get_eye_position()).normalized()
-				var facing: float = (-p.get_aim_basis().z).dot(to_flash)
-				var strength: float = clampf((1.0 - d / 24.0) * (0.25 + maxf(0.0, facing) * 0.85), 0.0, 1.0)
-				if strength > 0.15:
-					p.apply_flash(strength)
+			if NetworkManager.is_server():
+				var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+				for pid_v: Variant in players.keys():
+					var p: PlayerController = players[pid_v] as PlayerController
+					if p == null or not p.health_comp.is_alive:
+						continue
+					# Flash BOTH yourself and enemies within visible sightlines!
+					var is_self: bool = (p.peer_id == thrower_id)
+					if not is_self and not GameEnums.can_damage(thrower_team, p.team, thrower_id, p.peer_id):
+						continue
+					var eye_p: Vector3 = p.get_eye_position()
+					var d: float = eye_p.distance_to(pos)
+					if d > 34.0:
+						continue
+					var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(eye_p, pos, GameEnums.LAYER_WORLD | GameEnums.LAYER_SMOKE)
+					q.collide_with_areas = true
+					q.collide_with_bodies = true
+					if not space.intersect_ray(q).is_empty():
+						continue
+					var to_flash: Vector3 = (pos - eye_p).normalized()
+					var facing: float = (-p.get_aim_basis().z).dot(to_flash)
+					var dist_f: float = clampf(1.0 - (d / 42.0), 0.35, 1.0)
+					var face_f: float = 0.30 if facing <= -0.15 else lerpf(0.72, 1.0, clampf((facing + 0.15) / 0.65, 0.0, 1.0))
+					var strength: float = clampf(dist_f * face_f * 1.15, 0.24, 1.0)
+					p.apply_flash(strength, pos)
 					if NetworkManager.is_network_active() and int(pid_v) != 1 and not p.is_bot:
-						_rpc_apply_flash.rpc_id(int(pid_v), strength)
+						_rpc_apply_flash.rpc_id(int(pid_v), strength, pos)
 
 func _on_player_interact_pulse(p: PlayerController, holding: bool) -> void:
 	if not NetworkManager.is_server():
 		return
-	# 1. Pick up dropped weapons on E press
-	if holding:
-		var picked_did: int = -1
-		for did_v: Variant in dropped_weapons.keys():
-			var dw: DroppedWeapon = dropped_weapons[did_v] as DroppedWeapon
-			if dw != null and is_instance_valid(dw) and dw.can_pickup() and p.global_position.distance_to(dw.global_position) <= 2.3:
-				picked_did = int(did_v)
-				var prev: Dictionary = p.inventory.equip_weapon_id(dw.weapon_id, dw.mag, dw.reserve, true)
-				if not prev.is_empty():
-					_spawn_dropped_weapon(prev, p.get_eye_position(), Vector3(0, 1.5, 0))
+	# Clear dropper auto-pickup block once they move away from the weapon they dropped
+	for did_v: Variant in dropped_weapons.keys():
+		var dw_check: DroppedWeapon = dropped_weapons[did_v] as DroppedWeapon
+		if dw_check != null and is_instance_valid(dw_check):
+			dw_check.update_dropper_distance(p.peer_id, p.global_position.distance_to(dw_check.global_position))
+
+	# 1. Pick up dropped weapons (manual on interact press, or auto-pickup into an empty slot)
+	var is_busy_obj: bool = _is_player_locked_for_objective(p.peer_id)
+	if not is_busy_obj and p.health_comp.is_alive:
+		if holding:
+			for did_v: Variant in dropped_weapons.keys():
+				var dw: DroppedWeapon = dropped_weapons[did_v] as DroppedWeapon
+				if dw != null and is_instance_valid(dw) and dw.can_pickup() and p.global_position.distance_to(dw.global_position) <= 2.3:
+					var picked_did: int = int(did_v)
+					var prev: Dictionary = p.inventory.equip_weapon_id(dw.weapon_id, dw.mag, dw.reserve, true)
+					if not prev.is_empty():
+						_spawn_dropped_weapon(prev, p.get_eye_position(), Vector3(0, 1.5, 0), p.peer_id)
+					dw.queue_free()
+					dropped_weapons.erase(picked_did)
+					if NetworkManager.is_network_active():
+						_rpc_ready_peers(&"_rpc_remove_drop", [picked_did])
+						_rpc_sync_inventory.rpc_id(p.peer_id, p.inventory.to_dict())
+					break
+		else:
+			for did_v: Variant in dropped_weapons.keys():
+				var dw: DroppedWeapon = dropped_weapons[did_v] as DroppedWeapon
+				if dw == null or not is_instance_valid(dw) or not dw.can_auto_pickup_for(p.peer_id):
+					continue
+				if p.global_position.distance_to(dw.global_position) > 2.3:
+					continue
+				var w_res: WeaponResource = WeaponRegistry.get_weapon(dw.weapon_id)
+				if w_res == null:
+					continue
+				if w_res.slot != GameEnums.WeaponSlot.PRIMARY and w_res.slot != GameEnums.WeaponSlot.SECONDARY:
+					continue
+				if not p.inventory.get_slot_entry(w_res.slot).is_empty():
+					continue
+				var auto_did: int = int(did_v)
+				var should_switch: bool = (p.equipped_ability == GameEnums.UtilityType.NONE) and (
+					w_res.slot == GameEnums.WeaponSlot.PRIMARY or p.inventory.primary.is_empty()
+				)
+				p.inventory.equip_weapon_id(dw.weapon_id, dw.mag, dw.reserve, should_switch)
 				dw.queue_free()
-				dropped_weapons.erase(picked_did)
+				dropped_weapons.erase(auto_did)
 				if NetworkManager.is_network_active():
-					_rpc_remove_drop.rpc(picked_did)
+					_rpc_ready_peers(&"_rpc_remove_drop", [auto_did])
 					_rpc_sync_inventory.rpc_id(p.peer_id, p.inventory.to_dict())
 				break
 
@@ -944,8 +1824,20 @@ func _on_player_interact_pulse(p: PlayerController, holding: bool) -> void:
 	if mode.has_objective():
 		if obj_mgr.try_pickup(p.peer_id, p.team, p.global_position):
 			p.inventory.has_objective = true
-		var site: String = map.is_in_site(p.global_position)
-		obj_mgr.update_interaction(p.peer_id, p.team, p.global_position, holding, p.health_comp.is_alive, site, get_physics_process_delta_time())
+			if NetworkManager.is_network_active() and p.peer_id != NetworkManager.get_local_peer_id() and not p.is_bot:
+				_rpc_sync_inventory.rpc_id(p.peer_id, p.inventory.to_dict())
+		var can_obj_interact: bool = (not mode.has_rounds()) or (round_mgr.phase == GameEnums.RoundPhase.ACTIVE or round_mgr.phase == GameEnums.RoundPhase.OBJECTIVE_PLANTED)
+		if can_obj_interact:
+			var site: String = map.is_in_site(p.global_position)
+			obj_mgr.update_interaction(p.peer_id, p.team, p.global_position, holding, p.health_comp.is_alive, site, get_physics_process_delta_time())
+		elif obj_mgr.interact_actor_id == p.peer_id:
+			obj_mgr.cancel_interaction_for_actor(p.peer_id)
+
+func _on_objective_deploy_started(_actor_id: int, pos: Vector3) -> void:
+	if not GameState.is_dedicated_server:
+		AudioManager.play_3d("obj_plant_start", pos, 1.0, 1.0, 50.0)
+	if NetworkManager.is_server() and NetworkManager.is_network_active():
+		_rpc_ready_peers(&"_rpc_obj_event", ["plant_start", pos, "", 0.0, _actor_id])
 
 func _on_objective_deployed(deployer_id: int, site: String, pos: Vector3) -> void:
 	if NetworkManager.is_server():
@@ -953,34 +1845,88 @@ func _on_objective_deployed(deployer_id: int, site: String, pos: Vector3) -> voi
 		if mode.has_economy():
 			economy_mgr.reward_plant(deployer_id)
 		if players.has(deployer_id):
-			(players[deployer_id] as PlayerController).inventory.has_objective = false
+			var dp: PlayerController = players[deployer_id] as PlayerController
+			dp.inventory.has_objective = false
+			if dp.inventory.active_slot == GameEnums.WeaponSlot.OBJECTIVE:
+				dp.inventory.active_slot = GameEnums.WeaponSlot.PRIMARY if not dp.inventory.primary.is_empty() else GameEnums.WeaponSlot.SECONDARY
+				dp.inventory.inventory_changed.emit()
+			if NetworkManager.is_network_active() and deployer_id != NetworkManager.get_local_peer_id() and not dp.is_bot:
+				_rpc_sync_inventory.rpc_id(deployer_id, dp.inventory.to_dict())
 		_sync_match_meta()
+		if NetworkManager.is_network_active():
+			_rpc_ready_peers(&"_rpc_obj_event", ["planted", pos, site, 0.0, deployer_id])
 	if hud != null:
-		hud.show_banner("OBJECTIVE DEPLOYED — SITE %s" % site, 3.0, Color(1.0, 0.35, 0.25))
+		hud.show_banner("BOMB PLANTED — SITE %s" % site, 3.0, Color(1.0, 0.35, 0.25))
+		if deployer_id == NetworkManager.get_local_peer_id():
+			hud.trigger_objective_complete_burst("PLANTED", Color(1.0, 0.56, 0.20))
 	if not GameState.is_dedicated_server:
-		AudioManager.play_3d("obj_beep", pos, 2.0, 1.0, 65.0)
+		AudioManager.play_3d("obj_planted", pos, 3.0, 1.0, 75.0)
 
-func _on_objective_disabled(_disabler_id: int) -> void:
+func _on_objective_disable_started(_actor_id: int, pos: Vector3, from_half: bool) -> void:
+	if not GameState.is_dedicated_server:
+		AudioManager.play_3d("obj_defuse_start", pos, 2.5, 1.22 if from_half else 1.0, 62.0)
+	if NetworkManager.is_server() and NetworkManager.is_network_active():
+		_rpc_ready_peers(&"_rpc_obj_event", ["defuse_start", pos, "", 1.0 if from_half else 0.0, _actor_id])
+
+func _on_objective_half_disabled(actor_id: int, pos: Vector3) -> void:
+	if not GameState.is_dedicated_server:
+		AudioManager.play_3d("obj_half_defuse", pos, 2.5, 1.0, 60.0)
 	if hud != null:
-		hud.show_banner("OBJECTIVE DISABLED", 3.0, UITheme.ACCENT_BLUE)
+		var lp: PlayerController = _get_local_player()
+		if lp != null and lp.team == GameEnums.Team.DEFENDERS:
+			hud.show_banner("HALF DEFUSED — 50% CHECKPOINT SAVED", 2.0, Color(0.18, 0.96, 0.72))
+		if actor_id == NetworkManager.get_local_peer_id():
+			hud.trigger_objective_half_flash()
+	if NetworkManager.is_server() and NetworkManager.is_network_active():
+		_rpc_ready_peers(&"_rpc_obj_event", ["half_defused", pos, "", 0.5, actor_id])
+
+func _on_objective_disabled(disabler_id: int) -> void:
+	var pos: Vector3 = obj_mgr.deployed_pos
+	if not GameState.is_dedicated_server:
+		AudioManager.play_3d("obj_defused", pos, 3.0, 1.0, 75.0)
+	if hud != null:
+		hud.show_banner("BOMB DEFUSED", 3.0, UITheme.ACCENT_BLUE)
+		if disabler_id == NetworkManager.get_local_peer_id():
+			hud.trigger_objective_complete_burst("DEFUSED", Color(0.22, 0.88, 1.0))
+	if NetworkManager.is_server() and NetworkManager.is_network_active():
+		_rpc_ready_peers(&"_rpc_obj_event", ["defused", pos, "", 1.0, disabler_id])
 
 func _on_objective_detonated() -> void:
-	if not GameState.is_dedicated_server:
-		AudioManager.play_3d("obj_explode", obj_mgr.deployed_pos, 4.0, 0.9, 90.0)
+	var pos: Vector3 = obj_mgr.deployed_pos
+	_play_objective_explosion_fx(pos)
 	if hud != null:
-		hud.show_banner("OBJECTIVE DETONATED", 3.0, UITheme.ACCENT)
+		hud.show_banner("BOMB DETONATED", 3.0, UITheme.ACCENT)
+	if NetworkManager.is_server() and NetworkManager.is_network_active():
+		_rpc_ready_peers(&"_rpc_obj_event", ["detonated", pos, "", 1.0, -1])
+
+func _play_objective_explosion_fx(pos: Vector3) -> void:
+	if GameState.is_dedicated_server:
+		return
+	AudioManager.play_3d("obj_explode", pos, 5.5, 0.95, 110.0)
+	ObjectiveExplosionFX.spawn(_fx_root, pos)
+	var lp: PlayerController = _get_local_player()
+	var dist: float = lp.global_position.distance_to(pos) if lp != null else 10.0
+	var intensity: float = clampf(1.0 - (dist / 42.0), 0.25, 1.0)
+	if hud != null:
+		hud.trigger_blast_flash(intensity)
+	if lp != null and lp.health_comp.is_alive:
+		lp._cam_recoil_punch += Vector2(randf_range(-3.0, 4.5), randf_range(-2.5, 2.5)) * intensity
 
 func _on_objective_beep(pos: Vector3, urgency: float) -> void:
 	if not GameState.is_dedicated_server:
 		AudioManager.play_3d("obj_beep", pos, -2.0 + urgency * 4.0, 1.0 + urgency * 0.45, 60.0)
+	if NetworkManager.is_server() and NetworkManager.is_network_active():
+		_rpc_ready_peers(&"_rpc_obj_beep", [pos, urgency])
 
 func _on_interact_progress(actor_id: int, kind: String, progress: float) -> void:
+	var half: bool = obj_mgr.disable_halfway_reached if obj_mgr != null else false
+	var rem: float = obj_mgr.get_remaining_interaction_time() if obj_mgr != null else -1.0
 	if actor_id == NetworkManager.get_local_peer_id() and hud != null:
-		hud.update_interact(not kind.is_empty(), kind, progress)
+		hud.update_interact(not kind.is_empty(), kind, progress, half, rem)
 	elif NetworkManager.is_network_active() and NetworkManager.is_server():
 		var p: PlayerController = players.get(actor_id, null) as PlayerController
 		if p != null and not p.is_bot:
-			_rpc_interact_progress.rpc_id(actor_id, kind, progress)
+			_rpc_interact_progress.rpc_id(actor_id, kind, progress, half, rem)
 
 func _on_practice_target_hit(_dmg: float, _hz: int, _killed: bool) -> void:
 	pass
@@ -992,7 +1938,7 @@ func _on_buy_weapon_ui(wid: String) -> void:
 		var res: String = _server_buy_weapon(NetworkManager.get_local_peer_id(), wid)
 		var lp: PlayerController = _get_local_player()
 		if lp != null and hud != null:
-			hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), res)
+			hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), res, _build_local_buy_state(lp), _classify_buy_sound(res, "weapon"))
 	else:
 		_rpc_request_buy_weapon.rpc_id(1, wid)
 
@@ -1001,7 +1947,7 @@ func _on_buy_armor_ui(armor_type: int) -> void:
 		var res: String = _server_buy_armor(NetworkManager.get_local_peer_id(), armor_type)
 		var lp: PlayerController = _get_local_player()
 		if lp != null and hud != null:
-			hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), res)
+			hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), res, _build_local_buy_state(lp), _classify_buy_sound(res, "armor"))
 	else:
 		_rpc_request_buy_armor.rpc_id(1, armor_type)
 
@@ -1010,7 +1956,7 @@ func _on_buy_utility_ui(utype: int) -> void:
 		var res: String = _server_buy_utility(NetworkManager.get_local_peer_id(), utype)
 		var lp: PlayerController = _get_local_player()
 		if lp != null and hud != null:
-			hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), res)
+			hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), res, _build_local_buy_state(lp), _classify_buy_sound(res, "utility"))
 	else:
 		_rpc_request_buy_utility.rpc_id(1, utype)
 
@@ -1019,9 +1965,15 @@ func _on_refund_ui() -> void:
 		var res: String = _server_refund(NetworkManager.get_local_peer_id())
 		var lp: PlayerController = _get_local_player()
 		if lp != null and hud != null:
-			hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), res)
+			hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), res, _build_local_buy_state(lp), _classify_buy_sound(res, "refund"))
 	else:
 		_rpc_request_refund.rpc_id(1)
+
+func _classify_buy_sound(msg: String, success_kind: String) -> String:
+	var low: String = msg.to_lower()
+	if low.contains("insufficient") or low.contains("cannot") or low.contains("ended") or low.contains("return") or low.contains("invalid") or low.contains("already") or low.contains("maximum") or low.contains("nothing") or low.contains("n/a") or low.contains("heavy shields"):
+		return "error"
+	return success_kind
 
 func _on_team_buy_ping(wname: String) -> void:
 	NetworkManager.send_chat("Requesting %s!" % wname)
@@ -1045,14 +1997,22 @@ func _server_buy_weapon(pid: int, wid: String) -> String:
 	var w: WeaponResource = WeaponRegistry.get_weapon(wid)
 	if w == null or w.slot == GameEnums.WeaponSlot.MELEE:
 		return "Invalid weapon."
+	var cur_slot_entry: Dictionary = p.inventory.get_slot_entry(w.slot)
+	var cur_id: String = str(cur_slot_entry.get("id", ""))
+	if cur_id == w.id:
+		p.inventory.switch_slot(w.slot)
+		if NetworkManager.is_network_active() and pid != 1:
+			_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
+		return "%s already equipped." % w.display_name
 	if not mode.allow_all_weapons():
 		if not economy_mgr.try_spend(pid, w.cost):
 			return "Insufficient credits ($%d needed)." % w.cost
-		p.inventory.prep_purchases.append({"kind": "weapon", "slot": w.slot, "cost": w.cost, "id": w.id})
+		p.inventory.prep_purchases.append({"kind": "weapon", "slot": w.slot, "cost": w.cost, "id": w.id, "prev_id": cur_id})
 	p.inventory.equip_weapon_id(w.id, -1, -1, true)
-	if NetworkManager.is_network_active() and pid != 1:
-		_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
-		_rpc_sync_round_state.rpc(round_mgr.get_state_dict(), economy_mgr.get_snapshot())
+	if NetworkManager.is_network_active():
+		if pid != 1:
+			_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
+		_rpc_ready_peers(&"_rpc_sync_round_state", [round_mgr.get_state_dict(), economy_mgr.get_snapshot()])
 	return "Equipped %s." % w.display_name
 
 func _server_buy_armor(pid: int, armor_type: int) -> String:
@@ -1060,16 +2020,28 @@ func _server_buy_armor(pid: int, armor_type: int) -> String:
 	var err: String = _can_player_buy(p)
 	if not err.is_empty():
 		return err
+	var prev_type: int = p.health_comp.armor_type
+	var prev_armor: float = p.health_comp.armor
+	var target_max: float = p.health_comp.heavy_armor_value if armor_type == GameEnums.ArmorType.HEAVY else p.health_comp.light_armor_value
+	if prev_type == armor_type and prev_armor >= target_max - 0.1:
+		return "Shields already equipped."
+	if not mode.allow_all_weapons() and armor_type == GameEnums.ArmorType.LIGHT and prev_type == GameEnums.ArmorType.HEAVY:
+		return "Heavy shields already active."
 	var cost: int = EconomyManager.get_armor_cost(armor_type)
+	var is_upgrade: bool = (not mode.allow_all_weapons() and armor_type == GameEnums.ArmorType.HEAVY and prev_type == GameEnums.ArmorType.LIGHT)
+	if is_upgrade:
+		cost = maxi(0, EconomyManager.get_armor_cost(GameEnums.ArmorType.HEAVY) - EconomyManager.get_armor_cost(GameEnums.ArmorType.LIGHT))
 	if not mode.allow_all_weapons():
 		if not economy_mgr.try_spend(pid, cost):
 			return "Insufficient credits ($%d needed)." % cost
-		p.inventory.prep_purchases.append({"kind": "armor", "cost": cost})
+		p.inventory.prep_purchases.append({"kind": "armor", "cost": cost, "prev_type": prev_type, "prev_armor": prev_armor})
 	p.health_comp.set_armor(armor_type)
-	if NetworkManager.is_network_active() and pid != 1:
-		_rpc_sync_health.rpc(pid, p.health_comp.health, p.health_comp.armor, p.health_comp.armor_type, p.health_comp.is_alive)
-		_rpc_sync_round_state.rpc(round_mgr.get_state_dict(), economy_mgr.get_snapshot())
-	return "Armor equipped."
+	if NetworkManager.is_network_active():
+		_rpc_ready_peers(&"_rpc_sync_health", [pid, p.health_comp.health, p.health_comp.armor, p.health_comp.armor_type, p.health_comp.is_alive])
+		if pid != 1:
+			_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
+		_rpc_ready_peers(&"_rpc_sync_round_state", [round_mgr.get_state_dict(), economy_mgr.get_snapshot()])
+	return "Upgraded to Heavy Shields." if is_upgrade else ("Heavy Shields equipped." if armor_type == GameEnums.ArmorType.HEAVY else "Light Shields equipped.")
 
 func _server_buy_utility(pid: int, utype: int) -> String:
 	var p: PlayerController = players.get(pid, null) as PlayerController
@@ -1077,16 +2049,20 @@ func _server_buy_utility(pid: int, utype: int) -> String:
 	if not err.is_empty():
 		return err
 	var cost: int = GameEnums.utility_cost(utype)
-	if p.inventory.get_utility_count(utype) >= 2:
+	var max_c: int = GameEnums.utility_max_charges(utype)
+	if max_c <= 0:
+		return "Invalid ability."
+	if p.inventory.get_utility_count(utype) >= max_c:
 		return "Maximum %s carried." % GameEnums.utility_name(utype)
 	if not mode.allow_all_weapons():
 		if not economy_mgr.try_spend(pid, cost):
 			return "Insufficient credits ($%d needed)." % cost
 		p.inventory.prep_purchases.append({"kind": "utility", "utype": utype, "cost": cost})
 	p.inventory.add_utility(utype, 1)
-	if NetworkManager.is_network_active() and pid != 1:
-		_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
-		_rpc_sync_round_state.rpc(round_mgr.get_state_dict(), economy_mgr.get_snapshot())
+	if NetworkManager.is_network_active():
+		if pid != 1:
+			_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
+		_rpc_ready_peers(&"_rpc_sync_round_state", [round_mgr.get_state_dict(), economy_mgr.get_snapshot()])
 	return "Bought %s." % GameEnums.utility_name(utype)
 
 func _server_refund(pid: int) -> String:
@@ -1103,24 +2079,66 @@ func _server_refund(pid: int) -> String:
 	economy_mgr.add_credits(pid, cost)
 	match str(last.get("kind", "")):
 		"weapon":
+			var prev_id: String = str(last.get("prev_id", ""))
 			if int(last.get("slot", -1)) == GameEnums.WeaponSlot.PRIMARY:
-				p.inventory.primary = {}
-				p.inventory.active_slot = GameEnums.WeaponSlot.SECONDARY
+				if not prev_id.is_empty():
+					p.inventory.equip_weapon_id(prev_id, -1, -1, true)
+				else:
+					p.inventory.primary = {}
+					p.inventory.active_slot = GameEnums.WeaponSlot.SECONDARY
 			else:
-				p.inventory.equip_weapon_id(WeaponRegistry.get_default_secondary(), -1, -1, true)
+				var fallback_id: String = prev_id if not prev_id.is_empty() else WeaponRegistry.get_default_secondary()
+				p.inventory.equip_weapon_id(fallback_id, -1, -1, true)
 			p.inventory.inventory_changed.emit()
 		"armor":
-			p.health_comp.set_armor(GameEnums.ArmorType.NONE)
+			var prev_type: int = int(last.get("prev_type", GameEnums.ArmorType.NONE))
+			var prev_armor: float = float(last.get("prev_armor", 0.0))
+			p.health_comp.sync_state(p.health_comp.health, prev_armor, prev_type, p.health_comp.is_alive)
 		"utility":
 			p.inventory.consume_utility(int(last.get("utype", 0)))
-	if NetworkManager.is_network_active() and pid != 1:
-		_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
-		_rpc_sync_health.rpc(pid, p.health_comp.health, p.health_comp.armor, p.health_comp.armor_type, p.health_comp.is_alive)
-		_rpc_sync_round_state.rpc(round_mgr.get_state_dict(), economy_mgr.get_snapshot())
+	if NetworkManager.is_network_active():
+		if pid != 1:
+			_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
+		_rpc_ready_peers(&"_rpc_sync_health", [pid, p.health_comp.health, p.health_comp.armor, p.health_comp.armor_type, p.health_comp.is_alive])
+		_rpc_ready_peers(&"_rpc_sync_round_state", [round_mgr.get_state_dict(), economy_mgr.get_snapshot()])
 	return "Refunded $%d." % cost
+
+func _build_local_buy_state(p: PlayerController) -> Dictionary:
+	var streak: int = int(economy_mgr.team_loss_streak.get(p.team, 0))
+	var next_idx: int = clampi(streak, 0, GameState.loss_rewards.size() - 1)
+	var min_next: int = clampi(economy_mgr.get_credits(p.peer_id) + GameState.loss_rewards[next_idx], 0, GameState.max_credits)
+	var can_buy_now: bool = _can_player_buy(p).is_empty()
+	var ref_weapons: Dictionary = {}
+	var ref_armor: bool = false
+	var ref_utils: Dictionary = {}
+	for entry: Dictionary in p.inventory.prep_purchases:
+		var k: String = str(entry.get("kind", ""))
+		if k == "weapon":
+			ref_weapons[str(entry.get("id", ""))] = true
+		elif k == "armor":
+			ref_armor = true
+		elif k == "utility":
+			var ut: int = int(entry.get("utype", 0))
+			ref_utils[ut] = int(ref_utils.get(ut, 0)) + 1
+	var last_cost: int = int(p.inventory.prep_purchases.back().get("cost", 0)) if not p.inventory.prep_purchases.is_empty() else 0
+	return {
+		"can_buy": can_buy_now,
+		"min_next_round": min_next,
+		"primary_id": str(p.inventory.primary.get("id", "")),
+		"secondary_id": str(p.inventory.secondary.get("id", "")),
+		"armor_type": p.health_comp.armor_type,
+		"armor": p.health_comp.armor,
+		"utility": p.inventory.utility.duplicate(),
+		"refundable_count": p.inventory.prep_purchases.size(),
+		"refundable_last_cost": last_cost,
+		"refundable_weapons": ref_weapons,
+		"refundable_armor": ref_armor,
+		"refundable_utils": ref_utils,
+	}
 
 func _build_teammate_buy_info(team: int) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
+	var local_pid: int = NetworkManager.get_local_peer_id()
 	for pid_v: Variant in players.keys():
 		var p: PlayerController = players[pid_v] as PlayerController
 		if p.team == team:
@@ -1129,10 +2147,91 @@ func _build_teammate_buy_info(team: int) -> Array[Dictionary]:
 				"name": p.player_name,
 				"credits": economy_mgr.get_credits(p.peer_id),
 				"weapon": w.display_name if w != null else "None",
+				"armor": int(ceilf(p.health_comp.armor)),
+				"armor_type": p.health_comp.armor_type,
+				"is_local": p.peer_id == local_pid,
 			})
 	return out
 
-# === SPECTATING ===
+# === SPECTATING & DEATH CAMERA ===
+
+func _start_death_cam(victim: PlayerController, attacker_id: int, hit_dir: Vector3) -> void:
+	if victim == null or GameState.is_dedicated_server:
+		return
+	_death_cam_active = true
+	_death_cam_timer = 0.0
+	_death_cam_victim_id = victim.peer_id
+	if GameState.game_mode == GameEnums.GameModeType.DEATHMATCH:
+		_death_cam_duration = 2.1
+	elif GameState.is_offline_practice:
+		_death_cam_duration = 1.45
+	else:
+		_death_cam_duration = 2.15
+
+	# Place the camera opposite the killer / behind the player so you watch your body fall with momentum
+	var back_dir: Vector3 = Vector3.ZERO
+	if attacker_id >= 0 and attacker_id != victim.peer_id and players.has(attacker_id):
+		var att: PlayerController = players[attacker_id] as PlayerController
+		if att != null:
+			var away_from_att: Vector3 = victim.global_position - att.global_position
+			away_from_att.y = 0.0
+			if away_from_att.length_squared() > 0.04:
+				back_dir = away_from_att.normalized()
+	if back_dir.length_squared() < 0.01:
+		var hd: Vector3 = Vector3(hit_dir.x, 0.0, hit_dir.z)
+		if hd.length_squared() > 0.01:
+			back_dir = hd.normalized()
+		else:
+			back_dir = Basis(Vector3.UP, victim.aim_yaw) * Vector3(0.0, 0.0, 1.0)
+	# Slight 3/4 side offset so the falling silhouette reads dramatically
+	var side_dir: Vector3 = Vector3(-back_dir.z, 0.0, back_dir.x)
+	_death_cam_back_dir = (back_dir + side_dir * 0.35).normalized()
+
+func _stop_death_cam() -> void:
+	_death_cam_active = false
+	_death_cam_timer = 0.0
+	_death_cam_victim_id = -1
+
+func _update_death_cam(dt: float, lp: PlayerController) -> void:
+	if not _death_cam_active or _spectate_camera == null or lp == null:
+		return
+	_death_cam_timer += dt
+	var t: float = clampf(_death_cam_timer / maxf(0.25, _death_cam_duration), 0.0, 1.0)
+	# Smooth ease-out pan down from elevated 3rd-person view down toward the fallen body
+	var ease_t: float = 1.0 - pow(1.0 - t, 2.2)
+
+	var focus_pos: Vector3 = lp.visual.get_corpse_focus_world_pos() if lp.visual != null else (lp.global_position + Vector3(0.0, 0.45, 0.0))
+	var cam_height: float = lerpf(2.35, 0.72, ease_t)
+	var cam_dist: float = lerpf(3.4, 2.55, ease_t)
+	var desired_pos: Vector3 = focus_pos + _death_cam_back_dir * cam_dist + Vector3(0.0, cam_height, 0.0)
+
+	# Keep camera from clipping behind walls or ceilings
+	if get_world_3d() != null:
+		var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(focus_pos + Vector3(0.0, 0.3, 0.0), desired_pos, GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER)
+		var hit: Dictionary = space.intersect_ray(q)
+		if not hit.is_empty():
+			var hit_p: Vector3 = hit["position"] as Vector3
+			var hit_n: Vector3 = hit["normal"] as Vector3
+			desired_pos = hit_p + hit_n * 0.28
+
+	_spectate_camera.current = true
+	_spectate_camera.global_position = desired_pos
+	var look_target: Vector3 = focus_pos + Vector3(0.0, lerpf(0.25, -0.05, ease_t), 0.0)
+	if desired_pos.distance_squared_to(look_target) > 0.001:
+		_spectate_camera.look_at(look_target, Vector3.UP)
+
+	if _death_cam_timer >= _death_cam_duration and mode.has_rounds():
+		_death_cam_active = false
+
+func _set_spectated_target(sp: PlayerController) -> void:
+	if _active_spectated_player == sp:
+		return
+	if _active_spectated_player != null and is_instance_valid(_active_spectated_player):
+		_active_spectated_player.set_spectated(false)
+	_active_spectated_player = sp
+	if _active_spectated_player != null and is_instance_valid(_active_spectated_player):
+		_active_spectated_player.set_spectated(true)
 
 func _cycle_spectator(dir: int) -> void:
 	var lp: PlayerController = _get_local_player()
@@ -1158,38 +2257,96 @@ func _update_hud_frame() -> void:
 	if lp == null:
 		return
 
-	hud.set_flash(lp.flash_amount)
+	# Hollow smokes use opaque 3D inner backfaces so gun/players inside stay fully visible
+	hud.set_smoke_blind(0.0)
 
-	# Spectating fallback when dead in competitive/quick play
-	if not lp.health_comp.is_alive and mode.has_rounds():
-		if _spectated_id < 0 or not players.has(_spectated_id) or not (players[_spectated_id] as PlayerController).health_comp.is_alive:
-			_cycle_spectator(1)
-		if _spectated_id >= 0 and players.has(_spectated_id):
-			var sp: PlayerController = players[_spectated_id] as PlayerController
-			_spectate_camera.current = true
-			_spectate_camera.global_position = sp.get_eye_position()
-			_spectate_camera.global_transform.basis = sp.get_aim_basis()
-			hud.set_spectator(true, "SPECTATING: %s  (HP %d)   [A/D switch]" % [sp.player_name, int(ceilf(sp.health_comp.health))])
+	var abil_hint: String = ""
+	if lp.health_comp.is_alive and lp.equipped_ability != GameEnums.UtilityType.NONE:
+		match lp.equipped_ability:
+			GameEnums.UtilityType.FLASH:
+				abil_hint = "CURVEBALL  —  ◄ [LMB] Curve Left   •   [RMB] Curve Right ►"
+			GameEnums.UtilityType.MOLLY:
+				abil_hint = "HOT HANDS  —  [LMB] Throw Far   •   [RMB] Short Lob"
+			GameEnums.UtilityType.HEAL:
+				var h_ally: PlayerController = _find_healable_ally(lp)
+				if h_ally != null:
+					abil_hint = "HEALING ORB  —  [LMB] Heal %s   •   [RMB] Self-Heal" % h_ally.player_name
+				else:
+					abil_hint = "HEALING ORB  —  [LMB] Self-Heal   •   [RMB] Self-Heal"
+	hud.update_abilities(lp.inventory.utility, lp.equipped_ability, abil_hint)
+
+	# 3rd-person panning-down death cam (temporary for the dead player) & 1st-person spectating
+	if not lp.health_comp.is_alive:
+		if _death_cam_active:
+			_set_spectated_target(null)
+			_update_death_cam(get_physics_process_delta_time(), lp)
+			if mode.has_rounds():
+				hud.set_spectator(true, "ELIMINATED   [A/D to spectate]")
+			else:
+				hud.set_spectator(true, "ELIMINATED — RESPAWNING...")
+		elif mode.has_rounds():
+			if _spectated_id < 0 or not players.has(_spectated_id) or not (players[_spectated_id] as PlayerController).health_comp.is_alive:
+				_cycle_spectator(1)
+			if _spectated_id >= 0 and players.has(_spectated_id):
+				var sp: PlayerController = players[_spectated_id] as PlayerController
+				_spectate_camera.current = false
+				_set_spectated_target(sp)
+				hud.set_spectator(true, "SPECTATING: %s  (HP %d)   [A/D switch]" % [sp.player_name, int(ceilf(sp.health_comp.health))])
+			else:
+				_set_spectated_target(null)
+				hud.set_spectator(true, "WAITING FOR NEXT ROUND...")
 		else:
-			hud.set_spectator(true, "WAITING FOR NEXT ROUND...")
+			_set_spectated_target(null)
 	else:
+		if _death_cam_active:
+			_stop_death_cam()
+		_set_spectated_target(null)
 		_spectate_camera.current = false
 		if lp.camera != null:
 			lp.camera.current = true
 		hud.set_spectator(false)
 
-	var w: WeaponResource = lp.weapon_ctrl.current_weapon
+	var view_p: PlayerController = _active_spectated_player if (_active_spectated_player != null and is_instance_valid(_active_spectated_player)) else lp
+	hud.set_flash(view_p.flash_amount, view_p.flash_screen_uv, view_p.flash_seed)
+	hud.set_heal_glow(view_p.heal_glow)
+	if view_p != lp and view_p.weapon_ctrl != null:
+		hud.crosshair.set_error_state(
+			view_p.weapon_ctrl.movement_spread_deg,
+			view_p.weapon_ctrl.fire_spread,
+			view_p.weapon_ctrl.current_spread_deg,
+			view_p.weapon_ctrl.is_scoped,
+			view_p.weapon_ctrl.zoom_level
+		)
+
+	var w: WeaponResource = view_p.weapon_ctrl.current_weapon
 	hud.update_vitals(
-		lp.health_comp.health,
-		lp.health_comp.armor,
-		economy_mgr.get_credits(lp.peer_id),
+		view_p.health_comp.health,
+		view_p.health_comp.armor,
+		economy_mgr.get_credits(view_p.peer_id),
 		w.display_name if w != null else "None",
-		lp.weapon_ctrl.mag,
-		lp.weapon_ctrl.reserve,
-		lp.weapon_ctrl.infinite_ammo,
-		lp.inventory.get_utility_count(GameEnums.UtilityType.SMOKE),
-		lp.inventory.get_utility_count(GameEnums.UtilityType.FLASH),
-		lp.inventory.get_utility_count(GameEnums.UtilityType.DISRUPT)
+		view_p.weapon_ctrl.mag,
+		view_p.weapon_ctrl.reserve,
+		view_p.weapon_ctrl.infinite_ammo,
+		view_p.inventory.get_utility_count(GameEnums.UtilityType.SMOKE),
+		view_p.inventory.get_utility_count(GameEnums.UtilityType.FLASH),
+		view_p.inventory.get_utility_count(GameEnums.UtilityType.DISRUPT)
+	)
+
+	var p_id: String = str(view_p.inventory.primary.get("id", "")) if not view_p.inventory.primary.is_empty() else ""
+	var s_id: String = str(view_p.inventory.secondary.get("id", "")) if not view_p.inventory.secondary.is_empty() else ""
+	var m_id: String = str(view_p.inventory.melee.get("id", "knife")) if not view_p.inventory.melee.is_empty() else "knife"
+	var p_res: WeaponResource = WeaponRegistry.get_weapon(p_id) if not p_id.is_empty() else null
+	var s_res: WeaponResource = WeaponRegistry.get_weapon(s_id) if not s_id.is_empty() else null
+	var carrying_bomb: bool = mode.has_objective() and obj_mgr.carrier_id == view_p.peer_id
+	var act_slot: int = -1 if view_p.equipped_ability != GameEnums.UtilityType.NONE else view_p.inventory.active_slot
+	hud.update_loadout(
+		p_id,
+		s_id,
+		m_id,
+		act_slot,
+		carrying_bomb,
+		p_res.display_name if p_res != null else "",
+		s_res.display_name if s_res != null else ""
 	)
 
 	var timer_val: float = round_mgr.phase_timer if mode.has_rounds() else _dm_timer
@@ -1215,9 +2372,9 @@ func _update_hud_frame() -> void:
 	var obj_txt: String = ""
 	if mode.has_objective():
 		if obj_mgr.state == GameEnums.ObjectiveState.DEPLOYED or obj_mgr.state == GameEnums.ObjectiveState.DISABLING:
-			obj_txt = "SITE %s" % obj_mgr.deployed_site
+			obj_txt = "SITE %s • 50%%" % obj_mgr.deployed_site if obj_mgr.disable_halfway_reached else "SITE %s" % obj_mgr.deployed_site
 		elif obj_mgr.carrier_id == lp.peer_id:
-			obj_txt = "YOU HAVE DEVICE"
+			obj_txt = "YOU HAVE BOMB"
 
 	hud.update_round_bar(
 		round_mgr.att_score,
@@ -1227,33 +2384,41 @@ func _update_hud_frame() -> void:
 		obj_txt,
 		map.get_nearest_callout(lp.global_position)
 	)
+	if hud.purchase_menu.visible:
+		hud.purchase_menu.update_phase_timer(timer_val)
 
 	# Context prompt
 	var prompt: String = ""
-	if mode.has_objective() and lp.health_comp.is_alive:
+	var interact_lbl: String = SettingsManager.get_keybind_label("interact")
+	var obj_slot_lbl: String = SettingsManager.get_keybind_label("slot_objective")
+	if mode.has_objective() and lp.health_comp.is_alive and round_mgr.phase != GameEnums.RoundPhase.PREPARATION and round_mgr.phase != GameEnums.RoundPhase.ROUND_END:
 		if lp.team == GameEnums.Team.ATTACKERS and obj_mgr.carrier_id == lp.peer_id and not map.is_in_site(lp.global_position).is_empty():
-			prompt = "Hold [E] to Deploy Objective Device"
+			prompt = "Hold [%s] or [%s+LMB] to Plant Bomb" % [interact_lbl, obj_slot_lbl]
 		elif lp.team == GameEnums.Team.DEFENDERS and (obj_mgr.state == GameEnums.ObjectiveState.DEPLOYED or obj_mgr.state == GameEnums.ObjectiveState.DISABLING) and lp.global_position.distance_to(obj_mgr.deployed_pos) <= 2.8:
-			prompt = "Hold [E] to Disable Device"
+			prompt = "Hold [%s] to Defuse Bomb (50%% Saved)" % interact_lbl if obj_mgr.disable_halfway_reached else "Hold [%s] to Defuse Bomb" % interact_lbl
 	if prompt.is_empty():
 		for did_v: Variant in dropped_weapons.keys():
 			var dw: DroppedWeapon = dropped_weapons[did_v] as DroppedWeapon
 			if dw != null and is_instance_valid(dw) and lp.global_position.distance_to(dw.global_position) <= 2.3:
 				var dw_res: WeaponResource = WeaponRegistry.get_weapon(dw.weapon_id)
-				prompt = "Press [E] to pick up %s" % (dw_res.display_name if dw_res != null else dw.weapon_id)
+				prompt = "Press [%s] to pick up %s" % [interact_lbl, dw_res.display_name if dw_res != null else dw.weapon_id]
 				break
 	hud.set_prompt(prompt)
 
 	# Practice stats
 	if GameState.is_offline_practice:
 		var acc: float = (float(_practice_hits) / maxf(1.0, float(_practice_shots))) * 100.0
-		hud.set_practice_info("SHOTS: %d  |  HITS: %d (%.0f%%)  |  HS: %d  |  LAST DMG: %d\n[B] Switch Weapon   [R] Reload   [F3] Net Stats" % [_practice_shots, _practice_hits, acc, _practice_hs, int(roundf(_practice_last_dmg))])
+		hud.set_practice_info("SHOTS: %d  |  HITS: %d (%.0f%%)  |  HS: %d  |  LAST DMG: %d\n[B] Switch Weapon   [R] Reload   [V] Respawn   [F3] Net Stats" % [_practice_shots, _practice_hits, acc, _practice_hs, int(roundf(_practice_last_dmg))])
 	else:
 		hud.set_practice_info("")
 
-	# Minimap data (only show enemies that are legitimately visible!)
+	# Minimap data — throttle enemy LOS raycasts to ~12 Hz instead of 60 Hz for high FPS!
 	var mates: Array[Dictionary] = []
-	var enemies: Array[Vector3] = []
+	_minimap_los_timer -= get_physics_process_delta_time()
+	var refresh_los: bool = _minimap_los_timer <= 0.0
+	if refresh_los:
+		_minimap_los_timer = 0.08
+		_cached_revealed_enemies.clear()
 	for pid_v: Variant in players.keys():
 		var p: PlayerController = players[pid_v] as PlayerController
 		if p == lp:
@@ -1261,39 +2426,62 @@ func _update_hud_frame() -> void:
 		if p.team == lp.team and lp.team != GameEnums.Team.FREE_FOR_ALL:
 			mates.append({"pos": p.global_position, "alive": p.health_comp.is_alive, "name": p.player_name})
 			if p.visual != null:
-				p.visual.set_show_overhead(p.health_comp.is_alive, Color(0.32, 0.85, 0.65))
+				p.visual.set_show_overhead(p.health_comp.is_alive, Color(0.22, 0.90, 0.72))
 		else:
 			if p.visual != null:
 				p.visual.set_show_overhead(false)
-			if p.health_comp.is_alive and lp.health_comp.is_alive and lp.global_position.distance_to(p.global_position) < 28.0:
+			if refresh_los and p.health_comp.is_alive and lp.health_comp.is_alive and lp.global_position.distance_squared_to(p.global_position) < 784.0:
 				var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 				var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(lp.get_eye_position(), p.get_eye_position(), GameEnums.LAYER_WORLD | GameEnums.LAYER_SMOKE)
 				q.collide_with_areas = true
 				q.collide_with_bodies = true
 				if space.intersect_ray(q).is_empty():
-					enemies.append(p.global_position)
+					_cached_revealed_enemies.append(p.global_position)
+
+	# Update tactical pings TTL and collect visible team pings
+	var ping_positions: Array[Vector3] = []
+	var dt_ping: float = get_physics_process_delta_time()
+	for ping_pid_v: Variant in _active_pings.keys():
+		var pg_entry: Dictionary = _active_pings[ping_pid_v] as Dictionary
+		var ttl: float = float(pg_entry["ttl"]) - dt_ping
+		if ttl <= 0.0:
+			var pg_node: Node = pg_entry.get("node", null) as Node
+			if pg_node != null and is_instance_valid(pg_node):
+				pg_node.queue_free()
+			_active_pings.erase(ping_pid_v)
+		else:
+			pg_entry["ttl"] = ttl
+			if int(pg_entry["team"]) == lp.team or lp.team == GameEnums.Team.FREE_FOR_ALL:
+				ping_positions.append(pg_entry["pos"] as Vector3)
 
 	var show_obj: bool = mode.has_objective() and (obj_mgr.state == GameEnums.ObjectiveState.DEPLOYED or obj_mgr.state == GameEnums.ObjectiveState.DISABLING or (obj_mgr.state == GameEnums.ObjectiveState.DROPPED and lp.team == GameEnums.Team.ATTACKERS))
-	hud.minimap.update_data(lp.global_position, lp.aim_yaw, lp.team, mates, enemies, obj_mgr.get_known_position(), show_obj)
+	hud.minimap.update_data(lp.global_position, lp.aim_yaw, lp.team, mates, _cached_revealed_enemies, obj_mgr.get_known_position(), show_obj, ping_positions)
+	if _smoke_tablet_open:
+		hud.smoke_tablet.update_live_state(lp.global_position, lp.aim_yaw, mates, _collect_active_smoke_positions())
 
-	# Scoreboard
+	# Scoreboard — rebuild at 4 Hz while held open instead of destroying/creating nodes 60 times/sec!
 	if _scoreboard_open:
-		var rows: Array[Dictionary] = []
-		for pid_v: Variant in players.keys():
-			var pid: int = int(pid_v)
-			var p: PlayerController = players[pid] as PlayerController
-			var st: Dictionary = stats.get(pid, {"k": 0, "d": 0, "a": 0})
-			rows.append({
-				"name": p.player_name,
-				"team": p.team,
-				"k": int(st["k"]),
-				"d": int(st["d"]),
-				"a": int(st["a"]),
-				"credits": economy_mgr.get_credits(pid),
-				"ping": NetworkManager.get_peer_ping(pid),
-			})
-		hud.update_scoreboard(true, rows)
-	else:
+		_scoreboard_refresh_timer -= get_physics_process_delta_time()
+		if not _last_scoreboard_open or _scoreboard_refresh_timer <= 0.0:
+			_scoreboard_refresh_timer = 0.25
+			_last_scoreboard_open = true
+			var rows: Array[Dictionary] = []
+			for pid_v: Variant in players.keys():
+				var pid: int = int(pid_v)
+				var p: PlayerController = players[pid] as PlayerController
+				var st: Dictionary = stats.get(pid, {"k": 0, "d": 0, "a": 0})
+				rows.append({
+					"name": p.player_name,
+					"team": p.team,
+					"k": int(st["k"]),
+					"d": int(st["d"]),
+					"a": int(st["a"]),
+					"credits": economy_mgr.get_credits(pid),
+					"ping": NetworkManager.get_peer_ping(pid),
+				})
+			hud.update_scoreboard(true, rows)
+	elif _last_scoreboard_open:
+		_last_scoreboard_open = false
 		hud.update_scoreboard(false, [])
 
 # === NETWORKING SNAPSHOTS & RPCs ===
@@ -1320,13 +2508,16 @@ func _broadcast_snapshot() -> void:
 		"site": obj_mgr.deployed_site,
 		"pos": obj_mgr.get_known_position(),
 		"cd": obj_mgr.countdown_remaining,
+		"half": obj_mgr.disable_halfway_reached,
+		"iprog": obj_mgr.interact_progress,
+		"iactor": obj_mgr.interact_actor_id,
 	}
-	_rpc_world_snapshot.rpc(_server_time, pstates, obj_s, round_mgr.phase_timer, _dm_timer)
+	_rpc_ready_peers(&"_rpc_world_snapshot", [_server_time, pstates, obj_s, round_mgr.phase_timer, _dm_timer])
 	NetworkManager.diagnostics.record_send(42 * pstates.size())
 
 func _sync_match_meta() -> void:
 	if NetworkManager.is_server() and NetworkManager.is_network_active():
-		_rpc_sync_round_state.rpc(round_mgr.get_state_dict(), economy_mgr.get_snapshot())
+		_rpc_ready_peers(&"_rpc_sync_round_state", [round_mgr.get_state_dict(), economy_mgr.get_snapshot()])
 
 @rpc("any_peer", "unreliable")
 func _rpc_submit_inputs(inputs: Array) -> void:
@@ -1353,12 +2544,33 @@ func _rpc_submit_inputs(inputs: Array) -> void:
 
 @rpc("authority", "unreliable")
 func _rpc_world_snapshot(srv_time: float, pstates: Dictionary, obj_s: Dictionary, r_timer: float, dm_t: float) -> void:
+	if _has_snapshot_clock and srv_time <= _last_snapshot_srv_time:
+		return
 	NetworkManager.diagnostics.record_recv(42 * pstates.size(), true)
+	_last_snapshot_srv_time = srv_time
 	_server_time = srv_time
+	if not _has_snapshot_clock:
+		_render_server_time = srv_time
+		_has_snapshot_clock = true
+	else:
+		var clock_drift: float = srv_time - _render_server_time
+		if absf(clock_drift) > 0.25:
+			_render_server_time = srv_time
+		else:
+			_render_server_time += clock_drift * 0.15
 	round_mgr.phase_timer = r_timer
 	_dm_timer = dm_t
 
-	obj_mgr.apply_remote_state(int(obj_s["st"]), int(obj_s["cid"]), str(obj_s["site"]), obj_s["pos"] as Vector3, float(obj_s["cd"]))
+	obj_mgr.apply_remote_state(
+		int(obj_s["st"]),
+		int(obj_s["cid"]),
+		str(obj_s["site"]),
+		obj_s["pos"] as Vector3,
+		float(obj_s["cd"]),
+		bool(obj_s.get("half", false)),
+		float(obj_s.get("iprog", 0.0)),
+		int(obj_s.get("iactor", -1))
+	)
 
 	var local_id: int = NetworkManager.get_local_peer_id()
 	for pid_v: Variant in pstates.keys():
@@ -1387,12 +2599,7 @@ func _rpc_request_full_sync() -> void:
 	if not NetworkManager.is_server():
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
-	_rpc_sync_round_state.rpc_id(sender, round_mgr.get_state_dict(), economy_mgr.get_snapshot())
-	for pid_v: Variant in players.keys():
-		var p: PlayerController = players[pid_v] as PlayerController
-		_rpc_sync_health.rpc_id(sender, p.peer_id, p.health_comp.health, p.health_comp.armor, p.health_comp.armor_type, p.health_comp.is_alive)
-		if p.peer_id == sender:
-			_rpc_sync_inventory.rpc_id(sender, p.inventory.to_dict())
+	_send_full_sync_to(sender)
 
 @rpc("authority", "reliable")
 func _rpc_sync_round_state(r_dict: Dictionary, e_dict: Dictionary) -> void:
@@ -1401,7 +2608,7 @@ func _rpc_sync_round_state(r_dict: Dictionary, e_dict: Dictionary) -> void:
 	if hud != null and hud.purchase_menu.visible:
 		var lp: PlayerController = _get_local_player()
 		if lp != null:
-			hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team))
+			hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), "", _build_local_buy_state(lp))
 
 @rpc("authority", "reliable")
 func _rpc_player_respawned(pid: int, pos: Vector3, yaw: float, inv_dict: Dictionary, retain: bool) -> void:
@@ -1412,11 +2619,20 @@ func _rpc_player_respawned(pid: int, pos: Vector3, yaw: float, inv_dict: Diction
 	p.respawn_at(pos, yaw, retain, true)
 	p.inventory.from_dict(inv_dict)
 	p._sync_active_weapon_to_ctrl(true)
+	if pid == NetworkManager.get_local_peer_id() and hud != null:
+		_stop_death_cam()
+		_local_death_report = ""
+		hud.set_damage_report(false, "")
 
 @rpc("authority", "reliable")
 func _rpc_sync_health(pid: int, hp: float, armor: float, atype: int, alive: bool) -> void:
 	if players.has(pid):
 		(players[pid] as PlayerController).health_comp.sync_state(hp, armor, atype, alive)
+		if pid == NetworkManager.get_local_peer_id() and not alive:
+			if _buy_open:
+				_close_buy_menu()
+			if _smoke_tablet_open:
+				_close_smoke_tablet()
 
 @rpc("authority", "reliable")
 func _rpc_sync_inventory(inv_dict: Dictionary) -> void:
@@ -1426,7 +2642,7 @@ func _rpc_sync_inventory(inv_dict: Dictionary) -> void:
 		lp._sync_active_weapon_to_ctrl(false)
 
 @rpc("any_peer", "reliable")
-func _rpc_client_shot(wid: String, origin: Vector3, dirs: PackedVector3Array) -> void:
+func _rpc_client_shot(wid: String, origin: Vector3, dirs: PackedVector3Array, is_alt: bool = false) -> void:
 	if not NetworkManager.is_server():
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
@@ -1441,24 +2657,38 @@ func _rpc_client_shot(wid: String, origin: Vector3, dirs: PackedVector3Array) ->
 		return
 	if dirs.size() > maxi(1, w.pellets) + 1:
 		return
+	var valid_alt: bool = is_alt and ((w.fire_mode == GameEnums.FireMode.MELEE and w.alt_melee_damage > 0.0) or w.alt_burst_count > 1)
 	var rewind_sec: float = clampf(float(NetworkManager.get_peer_ping(sender)) * 0.0005, 0.0, LagCompensation.MAX_REWIND_SECONDS)
-	_server_resolve_shot(shooter, w, origin, dirs, rewind_sec)
-	_rpc_cosmetic_shot.rpc(sender, wid, origin, dirs)
+	_server_resolve_shot(shooter, w, origin, dirs, rewind_sec, valid_alt)
+	_rpc_ready_peers(&"_rpc_cosmetic_shot", [sender, wid, origin, dirs, valid_alt])
 
 @rpc("authority", "unreliable")
-func _rpc_cosmetic_shot(shooter_id: int, wid: String, origin: Vector3, dirs: PackedVector3Array) -> void:
+func _rpc_cosmetic_shot(shooter_id: int, wid: String, origin: Vector3, dirs: PackedVector3Array, is_alt: bool = false) -> void:
 	if shooter_id == NetworkManager.get_local_peer_id() or GameState.is_dedicated_server:
 		return
 	var w: WeaponResource = WeaponRegistry.get_weapon(wid)
+	var is_heavy_melee: bool = w != null and is_alt and w.fire_mode == GameEnums.FireMode.MELEE
 	if w != null:
-		AudioManager.play_3d(w.sound_key, origin, -3.0, randf_range(0.95, 1.05), 65.0)
+		var skey: String = "melee_heavy" if is_heavy_melee else w.sound_key
+		AudioManager.play_3d(skey, origin, -3.0, randf_range(0.95, 1.05), 65.0)
 	if players.has(shooter_id):
 		var sp: PlayerController = players[shooter_id] as PlayerController
 		if sp.visual != null:
-			sp.visual.trigger_fire_anim()
-	if w != null and not w.is_silenced:
-		for d: Vector3 in dirs:
-			TracerLine.spawn(_fx_root, origin, origin + d * 48.0)
+			sp.visual.trigger_fire_anim(is_heavy_melee)
+	if w != null and w.fire_mode != GameEnums.FireMode.MELEE:
+		var is_sniper_c: bool = w.category == GameEnums.WeaponCategory.SNIPER
+		if w.is_silenced or is_sniper_c:
+			var space_c: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+			for d: Vector3 in dirs:
+				var end_p: Vector3 = origin + d * 48.0
+				var rq: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_p, GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER)
+				var rhit: Dictionary = space_c.intersect_ray(rq)
+				if not rhit.is_empty():
+					end_p = rhit["position"] as Vector3
+				if w.is_silenced:
+					TracerLine.spawn(_fx_root, origin, end_p, Color(1.0, 0.95, 0.62))
+				if is_sniper_c:
+					TracerLine.spawn_smoke_trail(_fx_root, origin, end_p, 1.0)
 
 @rpc("authority", "unreliable")
 func _rpc_spawn_impact(hit_pos: Vector3, hit_normal: Vector3, is_player: bool) -> void:
@@ -1476,8 +2706,14 @@ func _rpc_hit_confirm(is_hs: bool, killed: bool) -> void:
 			AudioManager.play_2d("hit_head" if is_hs else "hit_body", -4.0)
 
 @rpc("authority", "reliable")
-func _rpc_kill_event(aid: int, vid: int, kname: String, wname: String, vname: String, is_hs: bool, new_stats: Dictionary, received: Dictionary, dealt: Dictionary) -> void:
+func _rpc_kill_event(aid: int, vid: int, kname: String, wname: String, vname: String, is_hs: bool, new_stats: Dictionary, received: Dictionary, dealt: Dictionary, death_hit_dir: Vector3 = Vector3.ZERO, death_vel: Vector3 = Vector3.ZERO, death_impulse: float = 0.0) -> void:
 	stats = new_stats.duplicate(true)
+	if players.has(vid):
+		var vp: PlayerController = players[vid] as PlayerController
+		if vp != null:
+			vp.trigger_death_animation(death_hit_dir, death_vel, death_impulse, is_hs)
+			if vid == NetworkManager.get_local_peer_id():
+				_start_death_cam(vp, aid, death_hit_dir)
 	if hud != null:
 		hud.push_kill_feed(kname, wname, vname, is_hs)
 		if aid == NetworkManager.get_local_peer_id() and aid != vid:
@@ -1513,25 +2749,221 @@ func _rpc_clear_drops() -> void:
 			n.queue_free()
 	dropped_weapons.clear()
 
+func _trigger_local_ping() -> void:
+	var lp: PlayerController = _get_local_player()
+	if lp == null or not lp.health_comp.is_alive or _entities_root == null:
+		return
+	var origin: Vector3 = lp.get_eye_position()
+	var dir: Vector3 = -lp.get_aim_basis().z.normalized()
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + dir * 120.0, GameEnums.LAYER_WORLD)
+	var hit: Dictionary = space.intersect_ray(q)
+	if hit.is_empty():
+		return
+	var hit_pos: Vector3 = hit["position"] as Vector3
+	_spawn_or_replace_ping(lp.peer_id, lp.team, hit_pos)
+	if not GameState.is_dedicated_server:
+		AudioManager.play_2d("buy_request", -6.0, 1.15)
+	if NetworkManager.is_network_active():
+		if NetworkManager.is_server():
+			for pid_v: Variant in players.keys():
+				var other_id: int = int(pid_v)
+				var other_p: PlayerController = players[pid_v] as PlayerController
+				if other_id != lp.peer_id and other_p != null and not other_p.is_bot and other_p.team == lp.team:
+					_rpc_spawn_ping.rpc_id(other_id, lp.peer_id, lp.team, hit_pos)
+		else:
+			_rpc_request_ping.rpc_id(1, hit_pos)
+
+func _spawn_or_replace_ping(pid: int, p_team: int, pos: Vector3) -> void:
+	if _active_pings.has(pid):
+		var old_n: Node = (_active_pings[pid] as Dictionary).get("node", null) as Node
+		if old_n != null and is_instance_valid(old_n):
+			old_n.queue_free()
+	var marker: Node3D = null
+	if DisplayServer.get_name() != "headless" and _entities_root != null:
+		marker = Node3D.new()
+		marker.name = "Ping_%d" % pid
+		marker.position = pos
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(0.25, 0.96, 1.0, 0.85)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var beam: MeshInstance3D = MeshInstance3D.new()
+		var cyl: CylinderMesh = CylinderMesh.new()
+		cyl.top_radius = 0.04
+		cyl.bottom_radius = 0.04
+		cyl.height = 4.2
+		beam.mesh = cyl
+		beam.position = Vector3(0.0, 2.1, 0.0)
+		beam.material_override = mat
+		marker.add_child(beam)
+		var head: MeshInstance3D = MeshInstance3D.new()
+		var oct: BoxMesh = BoxMesh.new()
+		oct.size = Vector3(0.38, 0.38, 0.38)
+		head.mesh = oct
+		head.position = Vector3(0.0, 4.4, 0.0)
+		head.rotation_degrees = Vector3(45.0, 45.0, 0.0)
+		head.material_override = mat
+		marker.add_child(head)
+		_entities_root.add_child(marker)
+	_active_pings[pid] = {
+		"pos": pos,
+		"team": p_team,
+		"ttl": 5.0,
+		"node": marker,
+	}
+
+@rpc("any_peer", "reliable")
+func _rpc_request_ping(pos: Vector3) -> void:
+	if not NetworkManager.is_server():
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var sp: PlayerController = players[sender] as PlayerController
+	if sp == null or not sp.health_comp.is_alive:
+		return
+	if not is_finite(pos.x) or not is_finite(pos.y) or not is_finite(pos.z):
+		return
+	var lp: PlayerController = _get_local_player()
+	if lp != null and lp.team == sp.team:
+		_spawn_or_replace_ping(sender, sp.team, pos)
+		if not GameState.is_dedicated_server:
+			AudioManager.play_2d("buy_request", -7.0, 1.05)
+	for pid_v: Variant in players.keys():
+		var other_id: int = int(pid_v)
+		var other_p: PlayerController = players[pid_v] as PlayerController
+		if other_id != 1 and other_p != null and not other_p.is_bot and other_p.team == sp.team:
+			_rpc_spawn_ping.rpc_id(other_id, sender, sp.team, pos)
+
 @rpc("authority", "reliable")
-func _rpc_spawn_utility_fx(kind: int, pid: int, origin: Vector3, dir: Vector3) -> void:
+func _rpc_spawn_ping(pid: int, p_team: int, pos: Vector3) -> void:
+	if NetworkManager.is_server():
+		return
+	_spawn_or_replace_ping(pid, p_team, pos)
+	if not GameState.is_dedicated_server:
+		AudioManager.play_2d("buy_request", -7.0, 1.05)
+
+@rpc("authority", "reliable")
+func _rpc_spawn_utility_fx(kind: int, pid: int, origin: Vector3, dir: Vector3, is_lob: bool = false) -> void:
 	if NetworkManager.is_server():
 		return
 	var proj: UtilityProjectile = UtilityProjectile.new()
 	_entities_root.add_child(proj)
-	proj.setup(kind, pid, origin, dir)
+	proj.setup(kind, pid, origin, dir, is_lob)
 	proj.detonated.connect(_on_utility_detonated)
 
 @rpc("authority", "reliable")
-func _rpc_apply_flash(strength: float) -> void:
+func _rpc_apply_flash(strength: float, world_pos: Vector3 = Vector3.ZERO) -> void:
 	var lp: PlayerController = _get_local_player()
 	if lp != null:
-		lp.apply_flash(strength)
+		lp.apply_flash(strength, world_pos)
+
+@rpc("any_peer", "reliable")
+func _rpc_request_cast_smoke(positions: Array) -> void:
+	if not NetworkManager.is_server():
+		return
+	_server_cast_smoke(multiplayer.get_remote_sender_id(), positions)
 
 @rpc("authority", "reliable")
-func _rpc_interact_progress(kind: String, progress: float) -> void:
+func _rpc_spawn_smoke(positions: Array) -> void:
+	if NetworkManager.is_server():
+		return
+	for pv: Variant in positions:
+		if pv is Vector3:
+			_spawn_smoke_node(pv as Vector3, true)
+
+@rpc("any_peer", "reliable")
+func _rpc_request_cast_curveball(origin: Vector3, dir: Vector3, curve_dir: float) -> void:
+	if not NetworkManager.is_server():
+		return
+	_server_cast_curveball(multiplayer.get_remote_sender_id(), origin, dir, curve_dir)
+
+@rpc("authority", "reliable")
+func _rpc_spawn_curveball(thrower_id: int, origin: Vector3, dir: Vector3, curve_dir: float) -> void:
+	if NetworkManager.is_server():
+		return
+	var cb: CurveballFlash = CurveballFlash.new()
+	_entities_root.add_child(cb)
+	cb.setup(thrower_id, origin, dir, curve_dir)
+	cb.detonated.connect(func(pos: Vector3, tid: int) -> void: _on_utility_detonated(GameEnums.UtilityType.FLASH, pos, tid))
+
+@rpc("any_peer", "reliable")
+func _rpc_request_cast_molly(origin: Vector3, dir: Vector3, is_lob: bool = false) -> void:
+	if not NetworkManager.is_server():
+		return
+	_server_cast_molly(multiplayer.get_remote_sender_id(), origin, dir, is_lob)
+
+@rpc("any_peer", "reliable")
+func _rpc_request_cast_heal(target_id: int) -> void:
+	if not NetworkManager.is_server():
+		return
+	_server_cast_heal(multiplayer.get_remote_sender_id(), target_id)
+
+@rpc("authority", "reliable")
+func _rpc_spawn_heal_fx(target_id: int) -> void:
+	if NetworkManager.is_server():
+		return
+	_spawn_heal_fx_node(target_id)
+
+@rpc("authority", "reliable")
+func _rpc_interact_progress(kind: String, progress: float, half_reached: bool = false, remaining_sec: float = -1.0) -> void:
 	if hud != null:
-		hud.update_interact(not kind.is_empty(), kind, progress)
+		hud.update_interact(not kind.is_empty(), kind, progress, half_reached, remaining_sec)
+
+@rpc("authority", "unreliable")
+func _rpc_obj_beep(pos: Vector3, urgency: float) -> void:
+	if NetworkManager.is_server() or GameState.is_dedicated_server:
+		return
+	if obj_device != null:
+		obj_device.trigger_beep_flash(urgency)
+	AudioManager.play_3d("obj_beep", pos, -2.0 + urgency * 4.0, 1.0 + urgency * 0.45, 60.0)
+
+@rpc("authority", "reliable")
+func _rpc_obj_event(kind: String, pos: Vector3, site: String, value: float, actor_id: int = -1) -> void:
+	if NetworkManager.is_server():
+		return
+	var is_me: bool = (actor_id == NetworkManager.get_local_peer_id())
+	match kind:
+		"plant_start":
+			if not GameState.is_dedicated_server:
+				AudioManager.play_3d("obj_plant_start", pos, 1.0, 1.0, 50.0)
+		"planted":
+			if obj_device != null:
+				obj_device.trigger_plant_complete_burst()
+			if not GameState.is_dedicated_server:
+				AudioManager.play_3d("obj_planted", pos, 3.0, 1.0, 75.0)
+			if hud != null:
+				hud.show_banner("BOMB PLANTED — SITE %s" % site, 3.0, Color(1.0, 0.35, 0.25))
+				if is_me:
+					hud.trigger_objective_complete_burst("PLANTED", Color(1.0, 0.56, 0.20))
+		"defuse_start":
+			if not GameState.is_dedicated_server:
+				AudioManager.play_3d("obj_defuse_start", pos, 2.5, 1.22 if value > 0.5 else 1.0, 62.0)
+		"half_defused":
+			if obj_device != null:
+				obj_device.trigger_half_defuse_burst()
+			if not GameState.is_dedicated_server:
+				AudioManager.play_3d("obj_half_defuse", pos, 2.5, 1.0, 60.0)
+			if hud != null:
+				var lp: PlayerController = _get_local_player()
+				if lp != null and lp.team == GameEnums.Team.DEFENDERS:
+					hud.show_banner("HALF DEFUSED — 50% CHECKPOINT SAVED", 2.0, Color(0.18, 0.96, 0.72))
+				if is_me:
+					hud.trigger_objective_half_flash()
+		"defused":
+			if obj_device != null:
+				obj_device.trigger_defused_burst()
+			if not GameState.is_dedicated_server:
+				AudioManager.play_3d("obj_defused", pos, 3.0, 1.0, 75.0)
+			if hud != null:
+				hud.show_banner("BOMB DEFUSED", 3.0, UITheme.ACCENT_BLUE)
+				if is_me:
+					hud.trigger_objective_complete_burst("DEFUSED", Color(0.22, 0.88, 1.0))
+		"detonated":
+			_play_objective_explosion_fx(pos)
+			if hud != null:
+				hud.show_banner("BOMB DETONATED", 3.0, UITheme.ACCENT)
 
 @rpc("any_peer", "reliable")
 func _rpc_request_buy_weapon(wid: String) -> void:
@@ -1539,7 +2971,7 @@ func _rpc_request_buy_weapon(wid: String) -> void:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
 	var msg: String = _server_buy_weapon(sender, wid)
-	_rpc_buy_feedback.rpc_id(sender, msg)
+	_rpc_buy_feedback.rpc_id(sender, msg, _classify_buy_sound(msg, "weapon"))
 
 @rpc("any_peer", "reliable")
 func _rpc_request_buy_armor(atype: int) -> void:
@@ -1547,7 +2979,7 @@ func _rpc_request_buy_armor(atype: int) -> void:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
 	var msg: String = _server_buy_armor(sender, atype)
-	_rpc_buy_feedback.rpc_id(sender, msg)
+	_rpc_buy_feedback.rpc_id(sender, msg, _classify_buy_sound(msg, "armor"))
 
 @rpc("any_peer", "reliable")
 func _rpc_request_buy_utility(utype: int) -> void:
@@ -1555,7 +2987,7 @@ func _rpc_request_buy_utility(utype: int) -> void:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
 	var msg: String = _server_buy_utility(sender, utype)
-	_rpc_buy_feedback.rpc_id(sender, msg)
+	_rpc_buy_feedback.rpc_id(sender, msg, _classify_buy_sound(msg, "utility"))
 
 @rpc("any_peer", "reliable")
 func _rpc_request_refund() -> void:
@@ -1563,13 +2995,13 @@ func _rpc_request_refund() -> void:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
 	var msg: String = _server_refund(sender)
-	_rpc_buy_feedback.rpc_id(sender, msg)
+	_rpc_buy_feedback.rpc_id(sender, msg, _classify_buy_sound(msg, "refund"))
 
 @rpc("authority", "reliable")
-func _rpc_buy_feedback(msg: String) -> void:
+func _rpc_buy_feedback(msg: String, sound_kind: String = "") -> void:
 	var lp: PlayerController = _get_local_player()
 	if lp != null and hud != null and hud.purchase_menu.visible:
-		hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), msg)
+		hud.purchase_menu.refresh(economy_mgr.get_credits(lp.peer_id), _build_teammate_buy_info(lp.team), msg, _build_local_buy_state(lp), sound_kind)
 
 @rpc("authority", "reliable")
 func _rpc_side_swap_notify() -> void:
@@ -1581,7 +3013,14 @@ func _rpc_side_swap_notify() -> void:
 
 @rpc("authority", "reliable")
 func _rpc_match_ended(winner: int, att_s: int, def_s: int) -> void:
-	_set_mouse_captured(false)
+	if _buy_open:
+		_close_buy_menu()
+	if _pause_open:
+		_pause_open = false
+		if hud != null:
+			hud.set_pause_visible(false)
+	_results_open = true
+	_sync_input_and_mouse()
 	var lp: PlayerController = _get_local_player()
 	if hud != null:
 		hud.show_results("VICTORY" if (lp != null and lp.team == winner) else "DEFEAT", "%s win %d — %d" % [GameEnums.team_name(winner), att_s, def_s], true)
@@ -1589,13 +3028,31 @@ func _rpc_match_ended(winner: int, att_s: int, def_s: int) -> void:
 @rpc("authority", "reliable")
 func _rpc_dm_ended(winner_name: String, kills: int) -> void:
 	_dm_ended = true
-	_set_mouse_captured(false)
+	if _buy_open:
+		_close_buy_menu()
+	if _pause_open:
+		_pause_open = false
+		if hud != null:
+			hud.set_pause_visible(false)
+	_results_open = true
+	_sync_input_and_mouse()
 	if hud != null:
 		hud.show_results("MATCH COMPLETE", "Winner: %s (%d Kills)" % [winner_name, kills], true)
 
 @rpc("authority", "reliable")
 func _rpc_match_restart() -> void:
+	_results_open = false
+	_pause_open = false
+	_buy_open = false
+	_settings_open = false
+	_scoreboard_open = false
+	_local_death_report = ""
 	if hud != null:
+		hud.purchase_menu.close_menu()
+		hud.set_gameplay_hud_visible(true)
+		hud.set_pause_visible(false)
+		hud.set_damage_report(false, "")
 		hud.show_results("", "", false)
 	for pid: int in stats.keys():
 		stats[pid] = {"k": 0, "d": 0, "a": 0}
+	_sync_input_and_mouse()

@@ -26,13 +26,19 @@ func _start() -> void:
 		_got_match = true
 		print("[NET-CLI] Match start RPC received!")
 	)
-	NetworkManager.join_game("127.0.0.1", 27025)
+	NetworkManager.servers_discovered.connect(func(servers: Array) -> void:
+		for server: Dictionary in servers:
+			if server.ip == "127.0.0.1" and int(server.port) == 27025:
+				NetworkManager.join_game(server.ip, int(server.port))
+				return
+	)
+	NetworkManager.start_lan_scan()
 
 func _process(delta: float) -> void:
 	if _done:
 		return
 	_elapsed += delta
-	if _connected and _got_chat and _got_match and _elapsed > 2.8:
+	if _connected and _got_chat and _got_match and NetworkManager.diagnostics.packets_received >= 5:
 		_done = true
 		var cur: Node = get_tree().current_scene
 		var snaps: int = NetworkManager.diagnostics.packets_received

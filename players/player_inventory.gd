@@ -11,6 +11,8 @@ var utility: Dictionary = {
 	GameEnums.UtilityType.SMOKE: 0,
 	GameEnums.UtilityType.FLASH: 0,
 	GameEnums.UtilityType.DISRUPT: 0,
+	GameEnums.UtilityType.MOLLY: 0,
+	GameEnums.UtilityType.HEAL: 0,
 }
 var has_objective: bool = false
 var active_slot: int = GameEnums.WeaponSlot.SECONDARY
@@ -26,6 +28,8 @@ func reset_default() -> void:
 		GameEnums.UtilityType.SMOKE: 0,
 		GameEnums.UtilityType.FLASH: 0,
 		GameEnums.UtilityType.DISRUPT: 0,
+		GameEnums.UtilityType.MOLLY: 0,
+		GameEnums.UtilityType.HEAL: 0,
 	}
 	has_objective = false
 	active_slot = GameEnums.WeaponSlot.SECONDARY
@@ -137,6 +141,25 @@ func switch_slot(slot: int) -> bool:
 	inventory_changed.emit()
 	return true
 
+func cycle_slot(direction: int) -> bool:
+	var valid_slots: Array[int] = []
+	if not primary.is_empty():
+		valid_slots.append(GameEnums.WeaponSlot.PRIMARY)
+	if not secondary.is_empty():
+		valid_slots.append(GameEnums.WeaponSlot.SECONDARY)
+	if not melee.is_empty():
+		valid_slots.append(GameEnums.WeaponSlot.MELEE)
+	if has_objective:
+		valid_slots.append(GameEnums.WeaponSlot.OBJECTIVE)
+	if valid_slots.size() <= 1:
+		return false
+	var step: int = 1 if direction >= 0 else -1
+	var idx: int = valid_slots.find(active_slot)
+	if idx < 0:
+		return switch_slot(valid_slots[0])
+	var next_idx: int = posmod(idx + step, valid_slots.size())
+	return switch_slot(valid_slots[next_idx])
+
 func drop_active_weapon() -> Dictionary:
 	if active_slot == GameEnums.WeaponSlot.PRIMARY and not primary.is_empty():
 		var dropped: Dictionary = primary.duplicate()
@@ -154,10 +177,13 @@ func drop_active_weapon() -> Dictionary:
 	return {}
 
 func add_utility(kind: int, amount: int = 1) -> bool:
-	var cur: int = int(utility.get(kind, 0))
-	if cur >= 2:
+	var max_c: int = GameEnums.utility_max_charges(kind)
+	if max_c <= 0:
 		return false
-	utility[kind] = mini(2, cur + amount)
+	var cur: int = int(utility.get(kind, 0))
+	if cur >= max_c:
+		return false
+	utility[kind] = mini(max_c, cur + amount)
 	inventory_changed.emit()
 	return true
 
@@ -180,6 +206,7 @@ func to_dict() -> Dictionary:
 		"utility": utility.duplicate(),
 		"has_objective": has_objective,
 		"active_slot": active_slot,
+		"prep_purchases": prep_purchases.duplicate(true),
 	}
 
 func from_dict(d: Dictionary) -> void:
@@ -191,7 +218,13 @@ func from_dict(d: Dictionary) -> void:
 		GameEnums.UtilityType.SMOKE: int(u.get(GameEnums.UtilityType.SMOKE, u.get(str(GameEnums.UtilityType.SMOKE), 0))),
 		GameEnums.UtilityType.FLASH: int(u.get(GameEnums.UtilityType.FLASH, u.get(str(GameEnums.UtilityType.FLASH), 0))),
 		GameEnums.UtilityType.DISRUPT: int(u.get(GameEnums.UtilityType.DISRUPT, u.get(str(GameEnums.UtilityType.DISRUPT), 0))),
+		GameEnums.UtilityType.MOLLY: int(u.get(GameEnums.UtilityType.MOLLY, u.get(str(GameEnums.UtilityType.MOLLY), 0))),
+		GameEnums.UtilityType.HEAL: int(u.get(GameEnums.UtilityType.HEAL, u.get(str(GameEnums.UtilityType.HEAL), 0))),
 	}
 	has_objective = bool(d.get("has_objective", false))
 	active_slot = int(d.get("active_slot", GameEnums.WeaponSlot.SECONDARY))
+	prep_purchases.clear()
+	for entry_v: Variant in d.get("prep_purchases", []):
+		if entry_v is Dictionary:
+			prep_purchases.append((entry_v as Dictionary).duplicate())
 	inventory_changed.emit()

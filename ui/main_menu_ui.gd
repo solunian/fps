@@ -4,14 +4,15 @@ var _join_panel: PanelContainer
 var _ip_edit: LineEdit
 var _port_edit: LineEdit
 var _status_lbl: Label
+var _name_badge: Label
 var _server_list: VBoxContainer
 var _settings_open: bool = false
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
+	theme = UITheme.build_app_theme()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
-	# Check CLI arguments for dedicated headless server mode
 	var args: PackedStringArray = OS.get_cmdline_user_args()
 	if args.is_empty():
 		args = OS.get_cmdline_args()
@@ -23,6 +24,11 @@ func _ready() -> void:
 	NetworkManager.connected_to_server.connect(_on_connected)
 	NetworkManager.connection_failed.connect(_on_conn_failed)
 	NetworkManager.servers_discovered.connect(_on_servers_found)
+	SettingsManager.settings_changed.connect(_on_settings_changed)
+
+func _on_settings_changed() -> void:
+	if _name_badge != null:
+		_name_badge.text = SettingsManager.player_name.to_upper()
 
 func _boot_dedicated_server(args: PackedStringArray) -> void:
 	var port: int = GameEnums.DEFAULT_PORT
@@ -38,10 +44,12 @@ func _boot_dedicated_server(args: PackedStringArray) -> void:
 				GameState.apply_mode_defaults(GameEnums.GameModeType.DEATHMATCH)
 			elif m == "quick":
 				GameState.apply_mode_defaults(GameEnums.GameModeType.QUICK_PLAY)
+			elif m == "skirmish":
+				GameState.apply_mode_defaults(GameEnums.GameModeType.SKIRMISH)
 			else:
 				GameState.apply_mode_defaults(GameEnums.GameModeType.COMPETITIVE)
 		elif args[i] == "--map" and i + 1 < args.size():
-			GameState.map_name = args[i + 1].to_lower()
+			GameState.map_name = MapRegistry.sanitize_map_for_mode(args[i + 1].to_lower(), GameState.game_mode)
 	GameState.max_players = max_p
 	var err: Error = NetworkManager.host_game(port, max_p, true)
 	if err != OK:
@@ -52,36 +60,105 @@ func _boot_dedicated_server(args: PackedStringArray) -> void:
 	GameState.go_to_scene("res://scenes/lobby.tscn")
 
 func _build_ui() -> void:
-	# Clean minimalist dark gradient-style backdrop
+	# Sleek Valorant-inspired diagonal geometric gradient backdrop shader
 	var bg: ColorRect = ColorRect.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color(0.08, 0.10, 0.13, 1.0)
+	var sh: Shader = Shader.new()
+	sh.code = """
+shader_type canvas_item;
+void fragment() {
+	vec2 uv = UV;
+	vec3 dark_l = vec3(0.048, 0.068, 0.098);
+	vec3 mid = vec3(0.082, 0.115, 0.160);
+	vec3 col = mix(dark_l, mid, smoothstep(0.0, 1.0, uv.x * 0.7 + (1.0 - uv.y) * 0.5));
+	// Diagonal architectural band
+	float band = smoothstep(0.0, 0.008, (uv.x * 0.75 + uv.y * 0.45) - 0.62);
+	col += vec3(0.025, 0.035, 0.05) * band;
+	// Subtle coral atmospheric glow top-right
+	float glow = exp(-length((uv - vec2(0.86, 0.22)) * vec2(1.1, 1.8)) * 2.4);
+	col += vec3(0.32, 0.07, 0.09) * glow;
+	// Subtle teal rim bottom-left
+	float glow2 = exp(-length((uv - vec2(0.12, 0.90)) * vec2(1.2, 1.9)) * 2.8);
+	col += vec3(0.03, 0.16, 0.15) * glow2;
+	// Faint tactical grid
+	float gx = smoothstep(0.975, 1.0, fract(uv.x * 24.0));
+	float gy = smoothstep(0.975, 1.0, fract(uv.y * 14.0));
+	col += vec3(0.04, 0.06, 0.08) * max(gx, gy) * 0.45;
+	COLOR = vec4(col, 1.0);
+}
+"""
+	var bg_mat: ShaderMaterial = ShaderMaterial.new()
+	bg_mat.shader = sh
+	bg.material = bg_mat
 	add_child(bg)
 
-	# Subtle tactical accent bar along left edge
+	# Crisp vertical left accent bar
 	var stripe: ColorRect = ColorRect.new()
-	stripe.position = Vector2(0, 0)
-	stripe.size = Vector2(8, 2000)
+	stripe.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	stripe.offset_right = 6
 	stripe.color = UITheme.ACCENT
 	add_child(stripe)
 
-	# Left menu column
-	var left: VBoxContainer = VBoxContainer.new()
-	left.position = Vector2(76, 110)
-	left.custom_minimum_size = Vector2(310, 480)
-	left.add_theme_constant_override("separation", 12)
-	add_child(left)
+	# Responsive full-rect margin wrapper
+	var margin: MarginContainer = MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 68)
+	margin.add_theme_constant_override("margin_right", 56)
+	margin.add_theme_constant_override("margin_top", 44)
+	margin.add_theme_constant_override("margin_bottom", 36)
+	add_child(margin)
 
-	var title: Label = UITheme.make_label("FPS", 64, UITheme.TEXT_MAIN)
-	left.add_child(title)
-	var sub: Label = UITheme.make_label("TACTICAL MULTIPLAYER SHOOTER", 13, UITheme.ACCENT)
-	left.add_child(sub)
+	var outer_vb: VBoxContainer = VBoxContainer.new()
+	outer_vb.add_theme_constant_override("separation", 14)
+	margin.add_child(outer_vb)
+
+	# Top info strip (player badge + version)
+	var top_bar: HBoxContainer = HBoxContainer.new()
+	var ver_lbl: Label = UITheme.make_label("BUILD 1.0  •  GL COMPAT", 11, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI, 1)
+	ver_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_bar.add_child(ver_lbl)
+	var name_chip: PanelContainer = PanelContainer.new()
+	name_chip.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.08, 0.11, 0.16, 0.85), UITheme.BORDER, 4, 1, 12, 5))
+	var nhb: HBoxContainer = HBoxContainer.new()
+	nhb.add_theme_constant_override("separation", 8)
+	nhb.add_child(UITheme.make_badge("AGENT", UITheme.ACCENT_TEAL))
+	_name_badge = UITheme.make_label(SettingsManager.player_name.to_upper(), 12, UITheme.TEXT_MAIN, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.HEADING_BOLD, 1)
+	nhb.add_child(_name_badge)
+	name_chip.add_child(nhb)
+	top_bar.add_child(name_chip)
+	outer_vb.add_child(top_bar)
+
+	# Center content split: Left menu column | Right dynamic panel (Join LAN browser)
+	var body: HBoxContainer = HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 56)
+	outer_vb.add_child(body)
+
+	var left: VBoxContainer = VBoxContainer.new()
+	left.custom_minimum_size = Vector2(340, 0)
+	left.alignment = BoxContainer.ALIGNMENT_CENTER
+	left.add_theme_constant_override("separation", 10)
+	body.add_child(left)
+
+	var title_box: VBoxContainer = VBoxContainer.new()
+	title_box.add_theme_constant_override("separation", 0)
+	title_box.add_child(UITheme.make_label("FPS", 86, UITheme.TEXT_MAIN, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.DISPLAY, 4))
+	var sub_row: HBoxContainer = HBoxContainer.new()
+	sub_row.add_theme_constant_override("separation", 8)
+	var bar: ColorRect = ColorRect.new()
+	bar.custom_minimum_size = Vector2(28, 3)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.color = UITheme.ACCENT
+	sub_row.add_child(bar)
+	sub_row.add_child(UITheme.make_label("TACTICAL MULTIPLAYER SHOOTER", 12, UITheme.ACCENT, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_BOLD, 2))
+	title_box.add_child(sub_row)
+	left.add_child(title_box)
 
 	var spacer: Control = Control.new()
 	spacer.custom_minimum_size = Vector2(0, 18)
 	left.add_child(spacer)
 
-	var play_b: Button = UITheme.make_button("PLAY  (QUICK MATCH vs BOTS)", true, 46)
+	var play_b: Button = UITheme.make_button("PLAY  —  QUICK MATCH vs BOTS", true, 48, UITheme.FontRole.HEADING_BOLD, 1)
 	play_b.pressed.connect(func() -> void:
 		AudioManager.play_2d("ui_click", -8.0)
 		GameState.apply_mode_defaults(GameEnums.GameModeType.QUICK_PLAY)
@@ -92,6 +169,18 @@ func _build_ui() -> void:
 		GameState.go_to_scene("res://scenes/game_world.tscn")
 	)
 	left.add_child(play_b)
+
+	var skirmish_b: Button = UITheme.make_button("SKIRMISH  —  SMALL MAP DUEL", false, 44)
+	skirmish_b.pressed.connect(func() -> void:
+		AudioManager.play_2d("ui_click", -8.0)
+		GameState.apply_mode_defaults(GameEnums.GameModeType.SKIRMISH)
+		GameState.fill_with_bots = true
+		GameState.max_players = 4
+		NetworkManager.host_game(GameEnums.DEFAULT_PORT, 4, false)
+		NetworkManager.fill_bot_slots()
+		GameState.go_to_scene("res://scenes/game_world.tscn")
+	)
+	left.add_child(skirmish_b)
 
 	var host_b: Button = UITheme.make_button("HOST LAN MATCH", false, 44)
 	host_b.pressed.connect(func() -> void:
@@ -125,29 +214,52 @@ func _build_ui() -> void:
 	)
 	left.add_child(prac_b)
 
+	var btn_split: HBoxContainer = HBoxContainer.new()
+	btn_split.add_theme_constant_override("separation", 8)
 	var set_b: Button = UITheme.make_button("SETTINGS", false, 42)
+	set_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	set_b.pressed.connect(_open_settings)
-	left.add_child(set_b)
-
 	var quit_b: Button = UITheme.make_button("QUIT", false, 42)
+	quit_b.custom_minimum_size = Vector2(110, 42)
 	quit_b.pressed.connect(func() -> void: get_tree().quit())
-	left.add_child(quit_b)
+	btn_split.add_child(set_b)
+	btn_split.add_child(quit_b)
+	left.add_child(btn_split)
 
-	_status_lbl = UITheme.make_label("Local IP: %s  |  UDP Port: %d" % [NetworkManager.get_local_ip(), GameEnums.DEFAULT_PORT], 12, UITheme.TEXT_MUTED)
-	left.add_child(_status_lbl)
+	# Right area: Join LAN browser card (vertically centered)
+	var right_center: VBoxContainer = VBoxContainer.new()
+	right_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_center.alignment = BoxContainer.ALIGNMENT_CENTER
+	body.add_child(right_center)
 
-	# Right panel: Join LAN browser + manual IP
 	_join_panel = PanelContainer.new()
-	_join_panel.position = Vector2(460, 150)
-	_join_panel.custom_minimum_size = Vector2(540, 380)
+	_join_panel.custom_minimum_size = Vector2(520, 390)
+	_join_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_join_panel.visible = false
-	_join_panel.add_theme_stylebox_override("panel", UITheme.panel_style(UITheme.BG_PANEL, UITheme.BORDER, 6, 1))
-	add_child(_join_panel)
+	_join_panel.add_theme_stylebox_override("panel", UITheme.panel_style(UITheme.BG_PANEL, UITheme.BORDER, 6, 1, 20, 16))
+	right_center.add_child(_join_panel)
 
 	var jvb: VBoxContainer = VBoxContainer.new()
 	jvb.add_theme_constant_override("separation", 10)
 	_join_panel.add_child(jvb)
-	jvb.add_child(UITheme.make_label("JOIN LAN SERVER", 20, UITheme.TEXT_MAIN))
+	var j_accent: ColorRect = ColorRect.new()
+	j_accent.custom_minimum_size = Vector2(0, 3)
+	j_accent.color = UITheme.ACCENT
+	jvb.add_child(j_accent)
+
+	var jhdr: HBoxContainer = HBoxContainer.new()
+	var jtitle: Label = UITheme.make_label("JOIN LAN SERVER", 20, UITheme.TEXT_MAIN, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.HEADING_BOLD, 1)
+	jtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	jhdr.add_child(jtitle)
+	var jclose: Button = UITheme.make_button("×", false, 28, UITheme.FontRole.UI_BOLD, 0)
+	UITheme.apply_font(jclose, UITheme.FontRole.UI_BOLD, 18, 0)
+	jclose.custom_minimum_size = Vector2(32, 28)
+	jclose.pressed.connect(func() -> void:
+		_join_panel.visible = false
+		NetworkManager.stop_lan_scan()
+	)
+	jhdr.add_child(jclose)
+	jvb.add_child(jhdr)
 
 	var manual: HBoxContainer = HBoxContainer.new()
 	manual.add_theme_constant_override("separation", 8)
@@ -165,8 +277,14 @@ func _build_ui() -> void:
 	conn_b.pressed.connect(func() -> void:
 		var ip: String = _ip_edit.text.strip_edges()
 		var port: int = int(_port_edit.text.strip_edges())
-		if port <= 0:
+		if ip.count(":") == 1:
+			port = ip.get_slice(":", 1).strip_edges().to_int()
+			ip = ip.get_slice(":", 0).strip_edges()
+		elif _port_edit.text.strip_edges().is_empty():
 			port = GameEnums.DEFAULT_PORT
+		if ip.is_empty() or port < 1 or port > 65535:
+			_status_lbl.text = "Enter a host address and a port from 1 to 65535."
+			return
 		_status_lbl.text = "Connecting to %s:%d..." % [ip, port]
 		NetworkManager.join_game(ip, port)
 	)
@@ -174,7 +292,7 @@ func _build_ui() -> void:
 	jvb.add_child(manual)
 
 	var scan_row: HBoxContainer = HBoxContainer.new()
-	var slbl: Label = UITheme.make_label("DISCOVERED LAN SERVERS", 12, UITheme.TEXT_MUTED)
+	var slbl: Label = UITheme.make_label("DISCOVERED LAN SERVERS", 11, UITheme.ACCENT_TEAL, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_BOLD, 2)
 	slbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scan_row.add_child(slbl)
 	var refresh_b: Button = UITheme.make_button("REFRESH", false, 28)
@@ -192,6 +310,17 @@ func _build_ui() -> void:
 	sc.add_child(_server_list)
 	_server_list.add_child(UITheme.make_label("Scanning local network on UDP port %d..." % GameEnums.DISCOVERY_PORT, 12, UITheme.TEXT_MUTED))
 
+	# Footer status strip
+	_status_lbl = UITheme.make_label("Local IP: %s  •  UDP Port: %d  •  [B] Armory  [R] Reload  [F3] Net Stats" % [NetworkManager.get_local_ip(), GameEnums.DEFAULT_PORT], 12, UITheme.TEXT_MUTED)
+	outer_vb.add_child(_status_lbl)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and not _settings_open:
+		var kev: InputEventKey = event as InputEventKey
+		if kev.pressed and not kev.echo and kev.keycode == KEY_ESCAPE and _join_panel != null and _join_panel.visible:
+			_join_panel.visible = false
+			NetworkManager.stop_lan_scan()
+
 func _on_servers_found(servers: Array) -> void:
 	if _server_list == null:
 		return
@@ -202,15 +331,18 @@ func _on_servers_found(servers: Array) -> void:
 		return
 	for s_v: Variant in servers:
 		var s: Dictionary = s_v as Dictionary
+		var card: PanelContainer = PanelContainer.new()
+		card.add_theme_stylebox_override("panel", UITheme.panel_style(UITheme.BG_CARD, UITheme.BORDER_SUBTLE, 4, 1, 12, 8))
 		var row: HBoxContainer = HBoxContainer.new()
-		var lbl: Label = UITheme.make_label("%s  |  %s  |  %d/%d  |  %s:%d" % [
+		row.add_theme_constant_override("separation", 8)
+		var lbl: Label = UITheme.make_label("%s  •  %s  •  %d/%d  •  %s:%d" % [
 			str(s.get("name", "Server")),
 			GameEnums.mode_name(int(s.get("mode", 0))),
 			int(s.get("players", 0)),
 			int(s.get("max_players", 4)),
 			str(s.get("ip", "")),
 			int(s.get("port", GameEnums.DEFAULT_PORT)),
-		], 12, UITheme.TEXT_MAIN)
+		], 12, UITheme.TEXT_MAIN, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI)
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(lbl)
 		var jb: Button = UITheme.make_button("JOIN", true, 28)
@@ -219,13 +351,16 @@ func _on_servers_found(servers: Array) -> void:
 		var port: int = int(s.get("port", GameEnums.DEFAULT_PORT))
 		jb.pressed.connect(func() -> void: NetworkManager.join_game(ip, port))
 		row.add_child(jb)
-		_server_list.add_child(row)
+		card.add_child(row)
+		_server_list.add_child(card)
 
 func _on_connected() -> void:
 	NetworkManager.stop_lan_scan()
 	GameState.go_to_scene("res://scenes/lobby.tscn")
 
 func _on_conn_failed(reason: String) -> void:
+	if _join_panel != null and _join_panel.visible:
+		NetworkManager.start_lan_scan()
 	if _status_lbl != null:
 		_status_lbl.text = reason
 

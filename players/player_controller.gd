@@ -1,7 +1,7 @@
 class_name PlayerController
 extends CharacterBody3D
 
-signal player_fired(player: PlayerController, weapon: WeaponResource, origin: Vector3, dirs: PackedVector3Array)
+signal player_fired(player: PlayerController, weapon: WeaponResource, origin: Vector3, dirs: PackedVector3Array, is_alt: bool)
 signal player_dropped_weapon(player: PlayerController, entry: Dictionary, pos: Vector3, impulse: Vector3)
 signal player_threw_utility(player: PlayerController, kind: int, origin: Vector3, dir: Vector3)
 signal player_interact_pulse(player: PlayerController, holding: bool)
@@ -36,6 +36,7 @@ var player_name: String = "Player"
 var team: int = GameEnums.Team.ATTACKERS
 var is_bot: bool = false
 var is_local_player: bool = false
+var is_spectated: bool = false
 var is_server_sim: bool = true
 
 # Runtime state
@@ -47,7 +48,16 @@ var input_blocked: bool = false
 var slow_multiplier: float = 1.0
 var slow_timer: float = 0.0
 var flash_amount: float = 0.0
+var flash_world_pos: Vector3 = Vector3.ZERO
+var flash_screen_uv: Vector2 = Vector2(0.5, 0.5)
+var flash_hold_timer: float = 0.0
+var flash_seed: float = 0.0
+var heal_remaining: float = 0.0
+var heal_rate: float = 25.0
+var heal_glow: float = 0.0
+var equipped_ability: int = GameEnums.UtilityType.NONE
 var frozen_for_prep: bool = false
+var locked_for_objective: bool = false
 var last_processed_seq: int = 0
 var _step_distance: float = 0.0
 var _footstep_toggle: int = 0
@@ -64,6 +74,14 @@ var _land_dip_offset: float = 0.0
 # Camera bob / kick
 var _cam_recoil_punch: Vector2 = Vector2.ZERO
 var _queued_buttons: int = 0
+var _ignore_mouse_warp_until_msec: int = 0
+var _next_weapon_scroll_msec: int = 0
+var _weapon_scroll_accum: float = 0.0
+var _weapon_scroll_dir: int = 0
+const WEAPON_SCROLL_COOLDOWN_MSEC: int = 220
+const WEAPON_SCROLL_ACCUM_THRESHOLD: float = 1.0
+var _require_fire_release: bool = false
+var _require_alt_release: bool = false
 
 # Nodes
 var camera_pivot: Node3D
@@ -75,6 +93,10 @@ var capsule_shape: CapsuleShape3D
 var head_hitbox: Area3D
 var body_hitbox: Area3D
 var limbs_hitbox: Area3D
+var _head_shape: SphereShape3D
+var _body_shape: BoxShape3D
+var _limbs_shape: CylinderShape3D
+var _hitbox_crouch_state: int = -1
 
 var health_comp: HealthComponent
 var inventory: PlayerInventory
@@ -84,7 +106,23 @@ var interpolator: SnapshotInterpolator
 
 var _is_initialized: bool = false
 var _last_interp_pos: Vector3 = Vector3.ZERO
+var _prev_phys_pos: Vector3 = Vector3.ZERO
+var _has_phys_interp: bool = false
+var _step_col: KinematicCollision3D = KinematicCollision3D.new()
+var _overlap_col: KinematicCollision3D = KinematicCollision3D.new()
 var _current_move_speed_mult: float = 1.0
+var _visual_eye_y: float = 1.60
+var _fov_tween: Tween = null
+var is_replaying_prediction: bool = false
+var _prediction_visual_offset: Vector3 = Vector3.ZERO
+const PREDICTION_SMOOTH_RATE: float = 18.0
+const PREDICTION_MAX_VISUAL_OFFSET: float = 1.5
+
+# Death momentum (for directional carry & lying-down kill animation)
+var _last_hit_dir: Vector3 = Vector3.ZERO
+var _last_hit_impulse: float = 0.0
+var _last_hit_zone: int = GameEnums.HitZone.BODY
+var _death_anim_triggered: bool = false
 
 func _ready() -> void:
 	collision_layer = GameEnums.LAYER_PLAYER
@@ -111,9 +149,11 @@ func _build_hierarchy() -> void:
 	add_child(camera_pivot)
 
 	camera = Camera3D.new()
-	camera.fov = SettingsManager.fov
+	camera.keep_aspect = Camera3D.KEEP_WIDTH
+	camera.fov = SettingsManager.LOCKED_HORIZONTAL_FOV
 	camera.near = 0.05
 	camera.far = 250.0
+	camera.cull_mask &= ~FirstPersonViewmodel.VIEWMODEL_LAYER_BIT
 	camera.current = false
 	camera_pivot.add_child(camera)
 
@@ -127,9 +167,15 @@ func _build_hierarchy() -> void:
 	add_child(visual)
 
 	# Hitboxes (Layer 3 — server-authoritative hitscan & lag compensation)
-	head_hitbox = _make_hitbox("HeadHitbox", GameEnums.HitZone.HEAD, 0.22, 0.30, Vector3(0.0, 1.60, 0.0))
-	body_hitbox = _make_hitbox("BodyHitbox", GameEnums.HitZone.BODY, 0.28, 0.66, Vector3(0.0, 1.12, 0.0))
-	limbs_hitbox = _make_hitbox("LimbsHitbox", GameEnums.HitZone.LIMBS, 0.29, 0.80, Vector3(0.0, 0.42, 0.0))
+	# Flat-ended body/limbs shapes avoid capsule-cap pinch gaps at shoulders, waist, and boots.
+	_head_shape = SphereShape3D.new()
+	_body_shape = BoxShape3D.new()
+	_limbs_shape = CylinderShape3D.new()
+	head_hitbox = _make_hitbox("HeadHitbox", GameEnums.HitZone.HEAD, _head_shape)
+	body_hitbox = _make_hitbox("BodyHitbox", GameEnums.HitZone.BODY, _body_shape)
+	limbs_hitbox = _make_hitbox("LimbsHitbox", GameEnums.HitZone.LIMBS, _limbs_shape)
+	_hitbox_crouch_state = -1
+	_update_capsule_and_hitboxes()
 
 	# Components
 	health_comp = HealthComponent.new()
@@ -156,7 +202,7 @@ func _build_hierarchy() -> void:
 	inventory.reset_default()
 	_sync_active_weapon_to_ctrl(true)
 
-func _make_hitbox(node_name: String, zone: int, radius: float, height: float, pos: Vector3) -> Area3D:
+func _make_hitbox(node_name: String, zone: int, shape: Shape3D) -> Area3D:
 	var area: Area3D = Area3D.new()
 	area.name = node_name
 	area.collision_layer = GameEnums.LAYER_HITBOX
@@ -166,12 +212,8 @@ func _make_hitbox(node_name: String, zone: int, radius: float, height: float, po
 	area.set_meta("player_id", peer_id)
 	area.set_meta("hit_zone", zone)
 	var cs: CollisionShape3D = CollisionShape3D.new()
-	var cap: CapsuleShape3D = CapsuleShape3D.new()
-	cap.radius = radius
-	cap.height = height
-	cs.shape = cap
+	cs.shape = shape
 	area.add_child(cs)
-	area.position = pos
 	add_child(area)
 	return area
 
@@ -189,20 +231,55 @@ func configure(id: int, p_name: String, p_team: int, local: bool, server_sim: bo
 			hb.set_meta("player_id", peer_id)
 	if visual != null:
 		visual.set_team(team)
+	if viewmodel != null:
+		viewmodel.set_team_color(GameEnums.team_color(team))
+	_apply_local_visibility()
+
+func _is_first_person_view() -> bool:
+	return (is_local_player or is_spectated) and not GameState.is_dedicated_server
+
+func set_spectated(active: bool) -> void:
+	if is_spectated == active:
+		return
+	is_spectated = active
+	if not is_spectated and camera != null and not is_local_player:
+		camera.current = false
+	if is_spectated and camera != null and not GameState.is_dedicated_server:
+		_visual_eye_y = crouching_eye_y if is_crouched else standing_eye_y
+		_cam_recoil_punch = Vector2.ZERO
+		if camera_pivot != null:
+			camera_pivot.position = Vector3(0.0, _visual_eye_y, 0.0)
+			camera_pivot.rotation.x = aim_pitch
+			camera_pivot.rotation.y = 0.0
+		if viewmodel != null:
+			viewmodel.set_ability_preview(equipped_ability)
+			viewmodel.set_scoped_hidden(weapon_ctrl != null and weapon_ctrl.is_scoped)
+		camera.fov = SettingsManager.fov
+		if weapon_ctrl != null and weapon_ctrl.is_ads and weapon_ctrl.current_weapon != null:
+			var zfov: float = weapon_ctrl.current_weapon.ads_fov
+			if weapon_ctrl.zoom_level >= 2 and weapon_ctrl.current_weapon.secondary_zoom_fov > 0.0:
+				zfov = weapon_ctrl.current_weapon.secondary_zoom_fov
+			camera.fov = zfov
+		_last_interp_pos = global_position
+		camera.current = true
 	_apply_local_visibility()
 
 func _apply_local_visibility() -> void:
+	var fp: bool = _is_first_person_view()
 	if camera != null:
-		camera.current = is_local_player and not GameState.is_dedicated_server
+		camera.current = fp
 	if viewmodel != null:
-		viewmodel.visible = is_local_player and health_comp.is_alive and not GameState.is_dedicated_server
+		var scoped: bool = (weapon_ctrl != null and weapon_ctrl.is_scoped)
+		viewmodel.visible = fp and health_comp.is_alive and not scoped
 	if visual != null:
-		visual.visible = not is_local_player
+		visual.visible = (not fp) or (not health_comp.is_alive)
 
 func set_team(p_team: int) -> void:
 	team = p_team
 	if visual != null:
 		visual.set_team(team)
+	if viewmodel != null:
+		viewmodel.set_team_color(GameEnums.team_color(team))
 
 func respawn_at(pos: Vector3, yaw: float, keep_armor: bool = false, retain_weapons: bool = false) -> void:
 	global_position = pos
@@ -212,26 +289,42 @@ func respawn_at(pos: Vector3, yaw: float, keep_armor: bool = false, retain_weapo
 	rotation.y = yaw
 	camera_pivot.rotation.x = 0.0
 	is_crouched = false
+	locked_for_objective = false
 	slow_multiplier = 1.0
 	slow_timer = 0.0
 	flash_amount = 0.0
+	flash_screen_uv = Vector2(0.5, 0.5)
+	flash_hold_timer = 0.0
+	heal_remaining = 0.0
+	heal_glow = 0.0
+	equipped_ability = GameEnums.UtilityType.NONE
+	if viewmodel != null:
+		viewmodel.set_ability_preview(GameEnums.UtilityType.NONE)
 	_cam_recoil_punch = Vector2.ZERO
 	_coyote_timer = 0.0
 	_jump_buffer_timer = 0.0
 	_jump_was_down = false
 	_land_slow_timer = 0.0
 	_land_dip_offset = 0.0
+	_visual_eye_y = standing_eye_y
+	_prediction_visual_offset = Vector3.ZERO
+	is_replaying_prediction = false
 	_was_grounded = true
 	_prev_vel_y = 0.0
 	_update_capsule_and_hitboxes()
 	health_comp.reset(keep_armor)
 	inventory.refill_for_new_round(retain_weapons)
 	_sync_active_weapon_to_ctrl(true)
+	_last_hit_dir = Vector3.ZERO
+	_last_hit_impulse = 0.0
+	_last_hit_zone = GameEnums.HitZone.BODY
+	_death_anim_triggered = false
+	var fp: bool = _is_first_person_view()
 	if visual != null:
 		visual.set_dead(false)
-		visual.visible = not is_local_player
+		visual.visible = not fp
 	if viewmodel != null:
-		viewmodel.visible = is_local_player and not GameState.is_dedicated_server
+		viewmodel.visible = fp
 	if collision_shape != null:
 		collision_shape.disabled = false
 	for hb: Area3D in [head_hitbox, body_hitbox, limbs_hitbox]:
@@ -242,16 +335,38 @@ func respawn_at(pos: Vector3, yaw: float, keep_armor: bool = false, retain_weapo
 	if interpolator != null:
 		interpolator.clear()
 	_last_interp_pos = pos
+	_prev_phys_pos = pos
+	_has_phys_interp = true
 
-func _on_died(_attacker_id: int, _weapon_id: String, _hit_zone: int) -> void:
+func record_hit_momentum(dir: Vector3, impulse: float, hit_zone: int) -> void:
+	_last_hit_dir = dir.normalized() if dir.length_squared() > 0.0001 else Vector3.ZERO
+	_last_hit_impulse = maxf(0.0, impulse)
+	_last_hit_zone = hit_zone
+
+func trigger_death_animation(impulse_dir: Vector3, move_vel: Vector3, impulse_strength: float, is_headshot: bool) -> void:
+	if visual == null:
+		return
+	_death_anim_triggered = true
+	visual.visible = true
+	visual.set_dead(true, impulse_dir, move_vel, impulse_strength, is_headshot)
+
+func _on_died(_attacker_id: int, _weapon_id: String, hit_zone: int) -> void:
+	is_spectated = false
+	heal_remaining = 0.0
+	heal_glow = 0.0
+	equipped_ability = GameEnums.UtilityType.NONE
+	if viewmodel != null:
+		viewmodel.set_ability_preview(GameEnums.UtilityType.NONE)
 	if collision_shape != null:
 		collision_shape.disabled = true
 	for hb: Area3D in [head_hitbox, body_hitbox, limbs_hitbox]:
 		if hb != null:
 			hb.monitorable = false
 	if visual != null:
-		visual.visible = true if not is_local_player else false
-		visual.set_dead(true)
+		visual.visible = true
+		if not _death_anim_triggered:
+			var is_hs: bool = (hit_zone == GameEnums.HitZone.HEAD) or (_last_hit_zone == GameEnums.HitZone.HEAD)
+			trigger_death_animation(_last_hit_dir, velocity, _last_hit_impulse, is_hs)
 	if viewmodel != null:
 		viewmodel.visible = false
 	if weapon_ctrl != null:
@@ -286,74 +401,220 @@ func _on_ammo_changed(new_mag: int, new_reserve: int, _wid: String) -> void:
 		entry["mag"] = new_mag
 		entry["reserve"] = new_reserve
 
-func _on_weapon_fired(w: WeaponResource, origin: Vector3, dirs: PackedVector3Array, _shot_idx: int) -> void:
-	if is_local_player:
+func _on_weapon_fired(w: WeaponResource, origin: Vector3, dirs: PackedVector3Array, _shot_idx: int, is_alt: bool = false) -> void:
+	var is_heavy_melee: bool = is_alt and w.fire_mode == GameEnums.FireMode.MELEE
+	if _is_first_person_view():
 		if viewmodel != null:
-			viewmodel.trigger_fire(w.fire_mode == GameEnums.FireMode.MELEE)
+			viewmodel.trigger_fire(w.fire_mode == GameEnums.FireMode.MELEE, is_heavy_melee)
 		if AudioManager != null:
-			AudioManager.play_2d(w.sound_key, -2.0, randf_range(0.96, 1.04))
+			var skey: String = "melee_heavy" if is_heavy_melee else w.sound_key
+			AudioManager.play_2d(skey, -2.0, randf_range(0.96, 1.04))
 		# Camera recoil kick
 		var kick: Vector2 = w.get_recoil_kick(maxi(0, weapon_ctrl.shot_index - 1)) * w.recoil_camera_ratio
 		_cam_recoil_punch += kick
 	elif visual != null:
-		visual.trigger_fire_anim()
-	player_fired.emit(self, w, origin, dirs)
+		visual.trigger_fire_anim(is_heavy_melee)
+	player_fired.emit(self, w, origin, dirs, is_alt)
 
 func _on_reload_started(_duration: float) -> void:
-	if is_local_player:
+	if _is_first_person_view():
 		if viewmodel != null:
 			viewmodel.trigger_reload()
 		if AudioManager != null:
 			AudioManager.play_2d("reload", -3.0)
 
 func _on_ads_changed(ads_active: bool, scoped_active: bool, target_fov: float) -> void:
-	if viewmodel != null and is_local_player:
+	if viewmodel != null and _is_first_person_view():
 		viewmodel.set_scoped_hidden(scoped_active)
-	if camera != null and is_local_player:
-		var tw: Tween = create_tween()
-		tw.tween_property(camera, "fov", target_fov if ads_active else SettingsManager.fov, 0.11)
+	if camera != null and _is_first_person_view():
+		if _fov_tween != null and _fov_tween.is_valid():
+			_fov_tween.kill()
+		_fov_tween = create_tween()
+		_fov_tween.tween_property(camera, "fov", target_fov if ads_active else SettingsManager.LOCKED_HORIZONTAL_FOV, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
-func _unhandled_input(event: InputEvent) -> void:
+func arm_mouse_warp_guard(duration_msec: int = 75) -> void:
+	_ignore_mouse_warp_until_msec = Time.get_ticks_msec() + duration_msec
+
+func arm_mouse_button_release_guard() -> void:
+	if Input.is_action_pressed("fire"):
+		_require_fire_release = true
+	if Input.is_action_pressed("alt_fire"):
+		_require_alt_release = true
+
+func clear_queued_buttons() -> void:
+	_queued_buttons = 0
+
+func _input(event: InputEvent) -> void:
 	if not is_local_player or is_bot or not health_comp.is_alive or input_blocked:
 		return
 	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
+		if Time.get_ticks_msec() < _ignore_mouse_warp_until_msec:
+			return
+		var rel: Vector2 = mm.relative
+		if not is_finite(rel.x) or not is_finite(rel.y):
+			return
+		# Guard against OS cursor-recapture synthetic jumps
+		if rel.length() > 350.0:
+			return
 		var sens: float = SettingsManager.mouse_sensitivity
 		if weapon_ctrl != null and weapon_ctrl.is_ads:
 			sens *= SettingsManager.ads_sensitivity_multiplier
-		aim_yaw = wrapf(aim_yaw - mm.relative.x * sens, -PI, PI)
-		aim_pitch = clampf(aim_pitch - mm.relative.y * sens, deg_to_rad(-89.0), deg_to_rad(89.0))
-	elif event is InputEventKey:
+		aim_yaw = wrapf(aim_yaw - rel.x * sens, -PI, PI)
+		aim_pitch = clampf(aim_pitch - rel.y * sens, deg_to_rad(-89.0), deg_to_rad(89.0))
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_local_player or is_bot or not health_comp.is_alive or input_blocked:
+		return
+	var is_press: bool = false
+	if event is InputEventKey:
 		var kev: InputEventKey = event as InputEventKey
-		if kev.pressed and not kev.echo:
-			if event.is_action_pressed("slot_primary"):
-				_queued_buttons |= PlayerInput.BTN_SLOT_1
-			elif event.is_action_pressed("slot_secondary"):
-				_queued_buttons |= PlayerInput.BTN_SLOT_2
-			elif event.is_action_pressed("slot_melee"):
-				_queued_buttons |= PlayerInput.BTN_SLOT_3
-			elif event.is_action_pressed("slot_objective"):
-				_queued_buttons |= PlayerInput.BTN_SLOT_5
-			elif event.is_action_pressed("drop_weapon"):
-				_queued_buttons |= PlayerInput.BTN_DROP
+		is_press = kev.pressed and not kev.echo
+	elif event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		is_press = mb.pressed
+	if not is_press:
+		return
+	if event.is_action_pressed("slot_primary"):
+		_queued_buttons |= PlayerInput.BTN_SLOT_1
+	elif event.is_action_pressed("slot_secondary"):
+		_queued_buttons |= PlayerInput.BTN_SLOT_2
+	elif event.is_action_pressed("slot_melee"):
+		_queued_buttons |= PlayerInput.BTN_SLOT_3
+	elif event.is_action_pressed("slot_objective"):
+		_queued_buttons |= PlayerInput.BTN_SLOT_5
+	elif event.is_action_pressed("next_weapon"):
+		if _consume_weapon_scroll(event, 1):
+			_queued_buttons |= PlayerInput.BTN_NEXT_WEAPON
+	elif event.is_action_pressed("prev_weapon"):
+		if _consume_weapon_scroll(event, -1):
+			_queued_buttons |= PlayerInput.BTN_PREV_WEAPON
+	elif event.is_action_pressed("drop_weapon"):
+		_queued_buttons |= PlayerInput.BTN_DROP
+
+func _consume_weapon_scroll(event: InputEvent, dir: int) -> bool:
+	var now_msec: int = Time.get_ticks_msec()
+	if now_msec < _next_weapon_scroll_msec:
+		return false
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		var is_wheel: bool = mb.button_index in [
+			MOUSE_BUTTON_WHEEL_UP,
+			MOUSE_BUTTON_WHEEL_DOWN,
+			MOUSE_BUTTON_WHEEL_LEFT,
+			MOUSE_BUTTON_WHEEL_RIGHT,
+		]
+		if is_wheel:
+			if dir != _weapon_scroll_dir:
+				_weapon_scroll_dir = dir
+				_weapon_scroll_accum = 0.0
+			var step: float = maxf(0.0, mb.factor) if mb.factor > 0.0 else 1.0
+			_weapon_scroll_accum += step
+			if _weapon_scroll_accum < WEAPON_SCROLL_ACCUM_THRESHOLD:
+				return false
+	_weapon_scroll_accum = 0.0
+	_weapon_scroll_dir = dir
+	_next_weapon_scroll_msec = now_msec + WEAPON_SCROLL_COOLDOWN_MSEC
+	return true
 
 func capture_and_clear_local_input(seq: int) -> Dictionary:
 	var inp: Dictionary = PlayerInput.capture_local(seq, aim_yaw, aim_pitch, input_blocked, _queued_buttons)
 	_queued_buttons = 0
+	if _require_fire_release:
+		if Input.is_action_pressed("fire"):
+			inp["btn"] = int(inp["btn"]) & ~PlayerInput.BTN_FIRE
+		else:
+			_require_fire_release = false
+	if _require_alt_release:
+		if Input.is_action_pressed("alt_fire"):
+			inp["btn"] = int(inp["btn"]) & ~PlayerInput.BTN_ALT_FIRE
+		else:
+			_require_alt_release = false
 	return inp
 
 func apply_disruption(factor: float, duration: float) -> void:
 	slow_multiplier = minf(slow_multiplier, factor)
 	slow_timer = maxf(slow_timer, duration)
 
-func apply_flash(intensity: float) -> void:
-	flash_amount = maxf(flash_amount, clampf(intensity, 0.0, 1.0))
+func apply_flash(intensity: float, world_pos: Vector3 = Vector3.ZERO) -> void:
+	var cl: float = clampf(intensity, 0.0, 1.0)
+	if cl >= flash_amount * 0.75:
+		flash_world_pos = world_pos
+		flash_seed = randf() * TAU
+		flash_screen_uv = _project_flash_uv(world_pos)
+	flash_amount = maxf(flash_amount, cl)
+	flash_hold_timer = maxf(flash_hold_timer, 0.25 + cl * 0.35)
 
-func apply_authoritative_state(pos: Vector3, vel: Vector3, _grounded: bool, crouched: bool) -> void:
+func _project_flash_uv(world_pos: Vector3) -> Vector2:
+	if camera == null or not is_inside_tree():
+		return Vector2(0.5, 0.5)
+	var vp: Viewport = get_viewport()
+	if vp == null:
+		return Vector2(0.5, 0.5)
+	var vp_sz: Vector2 = vp.get_visible_rect().size
+	if vp_sz.x <= 1.0 or vp_sz.y <= 1.0:
+		return Vector2(0.5, 0.5)
+	var sp: Vector2 = camera.unproject_position(world_pos)
+	var uv: Vector2 = sp / vp_sz
+	if camera.is_position_behind(world_pos):
+		var d_uv: Vector2 = -(uv - Vector2(0.5, 0.5))
+		if d_uv.length_squared() < 0.0001:
+			d_uv = Vector2(0.0, 1.0)
+		uv = Vector2(0.5, 0.5) + d_uv.normalized() * 0.65
+	return Vector2(clampf(uv.x, -0.15, 1.15), clampf(uv.y, -0.15, 1.15))
+
+func apply_heal_over_time(total_hp: float = 100.0, duration: float = 4.0) -> void:
+	if not health_comp.is_alive:
+		return
+	heal_remaining = maxf(heal_remaining, total_hp)
+	heal_rate = total_hp / maxf(0.25, duration)
+	heal_glow = 0.18
+
+func set_equipped_ability(utype: int) -> void:
+	equipped_ability = utype
+	if viewmodel != null and _is_first_person_view():
+		viewmodel.set_ability_preview(utype)
+	if weapon_ctrl != null and utype != GameEnums.UtilityType.NONE:
+		weapon_ctrl._set_ads(false)
+
+func apply_authoritative_state(pos: Vector3, vel: Vector3, grounded: bool, crouched: bool) -> void:
 	global_position = pos
 	velocity = vel
 	is_crouched = crouched
+	_was_grounded = grounded
+	_prev_vel_y = vel.y
 	_update_capsule_and_hitboxes()
+
+func get_prediction_extra_state() -> Dictionary:
+	return {
+		"coyote": _coyote_timer,
+		"jump_buf": _jump_buffer_timer,
+		"jump_down": _jump_was_down,
+		"land_slow": _land_slow_timer,
+		"was_grounded": _was_grounded,
+		"prev_vel_y": _prev_vel_y,
+		"slow_mult": slow_multiplier,
+		"slow_timer": slow_timer,
+	}
+
+func apply_prediction_extra_state(st: Dictionary) -> void:
+	_coyote_timer = float(st.get("coyote", _coyote_timer))
+	_jump_buffer_timer = float(st.get("jump_buf", _jump_buffer_timer))
+	_jump_was_down = bool(st.get("jump_down", _jump_was_down))
+	_land_slow_timer = float(st.get("land_slow", _land_slow_timer))
+	_was_grounded = bool(st.get("was_grounded", _was_grounded))
+	_prev_vel_y = float(st.get("prev_vel_y", _prev_vel_y))
+	slow_multiplier = float(st.get("slow_mult", slow_multiplier))
+	slow_timer = float(st.get("slow_timer", slow_timer))
+
+func add_prediction_visual_offset(world_delta: Vector3) -> void:
+	_prediction_visual_offset += world_delta
+	var len_v: float = _prediction_visual_offset.length()
+	if len_v > PREDICTION_MAX_VISUAL_OFFSET:
+		_prediction_visual_offset = _prediction_visual_offset * (PREDICTION_MAX_VISUAL_OFFSET / len_v)
+
+func reset_prediction_visual_offset() -> void:
+	_prediction_visual_offset = Vector3.ZERO
 
 func _update_capsule_and_hitboxes() -> void:
 	var h: float = crouching_height if is_crouched else standing_height
@@ -362,18 +623,55 @@ func _update_capsule_and_hitboxes() -> void:
 	if collision_shape != null:
 		collision_shape.position.y = h * 0.5
 	var eye_y: float = crouching_eye_y if is_crouched else standing_eye_y
-	if camera_pivot != null:
+	if camera_pivot != null and not _is_first_person_view():
 		camera_pivot.position.y = eye_y
-	if head_hitbox != null:
-		head_hitbox.position.y = eye_y
-	if body_hitbox != null:
-		body_hitbox.position.y = 0.78 if is_crouched else 1.12
-	if limbs_hitbox != null:
-		limbs_hitbox.position.y = 0.30 if is_crouched else 0.42
+
+	var want_state: int = 1 if is_crouched else 0
+	if _hitbox_crouch_state == want_state:
+		return
+	_hitbox_crouch_state = want_state
+
+	if is_crouched:
+		# Matched to PlayerVisual crouched pose: head center (~1.25, -0.09),
+		# chin (~1.11), helmet top (~1.41), waist (~0.58), knees (~-0.29 forward).
+		if _head_shape != null:
+			_head_shape.radius = 0.23
+		if head_hitbox != null:
+			head_hitbox.position = Vector3(0.0, 1.25, -0.09)
+		if _body_shape != null:
+			_body_shape.size = Vector3(0.70, 0.55, 0.46)
+		if body_hitbox != null:
+			body_hitbox.position = Vector3(0.0, 0.815, -0.03)
+		if _limbs_shape != null:
+			_limbs_shape.radius = 0.31
+			_limbs_shape.height = 0.54
+		if limbs_hitbox != null:
+			limbs_hitbox.position = Vector3(0.0, 0.27, -0.08)
+	else:
+		# Matched to PlayerVisual standing pose with slight generosity:
+		# HEAD: y = 1.44..1.83 (bottom shielded below 1.44 by BodyHitbox)
+		# BODY: y = 0.84..1.44 (shoulders/arms +/-0.35, front/back +/-0.23)
+		# LIMBS: y = 0.00..0.84 (full radius down to boots)
+		if _head_shape != null:
+			_head_shape.radius = 0.23
+		if head_hitbox != null:
+			head_hitbox.position = Vector3(0.0, 1.60, 0.0)
+		if _body_shape != null:
+			_body_shape.size = Vector3(0.70, 0.60, 0.46)
+		if body_hitbox != null:
+			body_hitbox.position = Vector3(0.0, 1.14, 0.0)
+		if _limbs_shape != null:
+			_limbs_shape.radius = 0.26
+			_limbs_shape.height = 0.84
+		if limbs_hitbox != null:
+			limbs_hitbox.position = Vector3(0.0, 0.42, 0.0)
 
 func simulate_movement(inp: Dictionary, delta: float, with_audio: bool = true) -> void:
 	if not health_comp.is_alive:
 		return
+	if not is_replaying_prediction:
+		_prev_phys_pos = global_position
+		_has_phys_interp = true
 
 	if slow_timer > 0.0:
 		slow_timer -= delta
@@ -428,30 +726,33 @@ func simulate_movement(inp: Dictionary, delta: float, with_audio: bool = true) -
 		_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
 
 	var horiz: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
-	var will_jump: bool = _jump_buffer_timer > 0.0 and _coyote_timer > 0.0 and not frozen_for_prep
+	var will_jump: bool = _jump_buffer_timer > 0.0 and _coyote_timer > 0.0 and not locked_for_objective
 
 	if grounded:
-		# Friction first (crisp stopping for Valorant stop-and-shoot!)
-		# Skip friction on takeoff tick so jumping preserves full launch momentum.
-		if not will_jump:
-			var speed: float = horiz.length()
-			if speed > 0.01:
-				var control: float = maxf(speed, 1.9)
-				var drop: float = control * ground_friction * delta
-				var new_spd: float = maxf(0.0, speed - drop)
-				horiz *= (new_spd / speed)
-
-		if wish_dir.length_squared() > 0.001:
-			# Counter-strafing boost when reversing direction against current velocity
-			var reversing: bool = horiz.length() > 0.6 and wish_dir.dot(horiz.normalized()) < -0.25
-			var accel: float = counter_strafe_accel if reversing else ground_accel
-			var cur_spd: float = horiz.dot(wish_dir)
-			var add_spd: float = max_spd - cur_spd
-			if add_spd > 0.0:
-				var accel_spd: float = minf(add_spd, accel * delta)
-				horiz += wish_dir * accel_spd
-		elif horiz.length() < 0.16 and not will_jump:
+		if locked_for_objective:
 			horiz = Vector3.ZERO
+		else:
+			# Friction first (crisp stopping for Valorant stop-and-shoot!)
+			# Skip friction on takeoff tick so jumping preserves full launch momentum.
+			if not will_jump:
+				var speed: float = horiz.length()
+				if speed > 0.01:
+					var control: float = maxf(speed, 1.9)
+					var drop: float = control * ground_friction * delta
+					var new_spd: float = maxf(0.0, speed - drop)
+					horiz *= (new_spd / speed)
+
+			if wish_dir.length_squared() > 0.001:
+				# Counter-strafing boost when reversing direction against current velocity
+				var reversing: bool = horiz.length() > 0.6 and wish_dir.dot(horiz.normalized()) < -0.25
+				var accel: float = counter_strafe_accel if reversing else ground_accel
+				var cur_spd: float = horiz.dot(wish_dir)
+				var add_spd: float = max_spd - cur_spd
+				if add_spd > 0.0:
+					var accel_spd: float = minf(add_spd, accel * delta)
+					horiz += wish_dir * accel_spd
+			elif horiz.length() < 0.16 and not will_jump:
+				horiz = Vector3.ZERO
 	else:
 		# Responsive Source/tactical-style air strafing: curves velocity cleanly
 		# around corners and onto boxes while capping runaway bhop speed.
@@ -507,10 +808,11 @@ func simulate_movement(inp: Dictionary, delta: float, with_audio: bool = true) -
 	var now_grounded: bool = is_on_floor()
 	if not _was_grounded and now_grounded and _prev_vel_y < -3.2:
 		_land_slow_timer = 0.19
-		_land_dip_offset = clampf(absf(_prev_vel_y) * 0.015, 0.04, 0.14)
-		player_landed.emit(self, absf(_prev_vel_y))
-		if with_audio and is_local_player:
-			AudioManager.play_2d("land", clampf(-12.0 + absf(_prev_vel_y) * 0.8, -12.0, -2.0))
+		if not is_replaying_prediction:
+			_land_dip_offset = clampf(absf(_prev_vel_y) * 0.015, 0.04, 0.14)
+			player_landed.emit(self, absf(_prev_vel_y))
+			if with_audio and is_local_player:
+				AudioManager.play_2d("land", clampf(-12.0 + absf(_prev_vel_y) * 0.8, -12.0, -2.0))
 	_was_grounded = now_grounded
 
 	if with_audio and now_grounded:
@@ -540,13 +842,23 @@ func process_actions_and_weapon(inp: Dictionary, delta: float, allow_fire: bool 
 
 	# Slot switching
 	if PlayerInput.has_btn(inp, PlayerInput.BTN_SLOT_1):
+		set_equipped_ability(GameEnums.UtilityType.NONE)
 		inventory.switch_slot(GameEnums.WeaponSlot.PRIMARY)
 	elif PlayerInput.has_btn(inp, PlayerInput.BTN_SLOT_2):
+		set_equipped_ability(GameEnums.UtilityType.NONE)
 		inventory.switch_slot(GameEnums.WeaponSlot.SECONDARY)
 	elif PlayerInput.has_btn(inp, PlayerInput.BTN_SLOT_3):
+		set_equipped_ability(GameEnums.UtilityType.NONE)
 		inventory.switch_slot(GameEnums.WeaponSlot.MELEE)
 	elif PlayerInput.has_btn(inp, PlayerInput.BTN_SLOT_5):
+		set_equipped_ability(GameEnums.UtilityType.NONE)
 		inventory.switch_slot(GameEnums.WeaponSlot.OBJECTIVE)
+	elif PlayerInput.has_btn(inp, PlayerInput.BTN_NEXT_WEAPON):
+		set_equipped_ability(GameEnums.UtilityType.NONE)
+		inventory.cycle_slot(1)
+	elif PlayerInput.has_btn(inp, PlayerInput.BTN_PREV_WEAPON):
+		set_equipped_ability(GameEnums.UtilityType.NONE)
+		inventory.cycle_slot(-1)
 
 	# Drop weapon (server or offline)
 	if is_server_sim and _drop_cooldown <= 0.0 and PlayerInput.has_btn(inp, PlayerInput.BTN_DROP):
@@ -556,16 +868,50 @@ func process_actions_and_weapon(inp: Dictionary, delta: float, allow_fire: bool 
 			var fwd: Vector3 = -get_aim_basis().z.normalized()
 			player_dropped_weapon.emit(self, dropped, get_eye_position() + fwd * 0.65, fwd * 4.5 + Vector3.UP * 1.8)
 
-	# Abilities/utility disabled for now
+	# Direct utility activation via PlayerInput flags (bots, tests, or input-stream fallback)
+	if is_server_sim and _util_cooldown <= 0.0:
+		var fwd_u: Vector3 = -get_aim_basis().z.normalized()
+		var origin_u: Vector3 = get_eye_position() + fwd_u * 0.55
+		if PlayerInput.has_btn(inp, PlayerInput.BTN_UTIL_SMOKE) and inventory.consume_utility(GameEnums.UtilityType.SMOKE):
+			_util_cooldown = 0.45
+			player_threw_utility.emit(self, GameEnums.UtilityType.SMOKE, origin_u, fwd_u)
+		elif PlayerInput.has_btn(inp, PlayerInput.BTN_UTIL_FLASH) and inventory.consume_utility(GameEnums.UtilityType.FLASH):
+			_util_cooldown = 0.45
+			player_threw_utility.emit(self, GameEnums.UtilityType.FLASH, origin_u, fwd_u)
+		elif PlayerInput.has_btn(inp, PlayerInput.BTN_UTIL_DISRUPT) and inventory.consume_utility(GameEnums.UtilityType.DISRUPT):
+			_util_cooldown = 0.45
+			player_threw_utility.emit(self, GameEnums.UtilityType.DISRUPT, origin_u, fwd_u)
+		elif PlayerInput.has_btn(inp, PlayerInput.BTN_UTIL_MOLLY) and inventory.consume_utility(GameEnums.UtilityType.MOLLY):
+			_util_cooldown = 0.45
+			player_threw_utility.emit(self, GameEnums.UtilityType.MOLLY, origin_u, fwd_u)
+		elif PlayerInput.has_btn(inp, PlayerInput.BTN_UTIL_HEAL) and inventory.consume_utility(GameEnums.UtilityType.HEAL):
+			_util_cooldown = 0.45
+			apply_heal_over_time(100.0, 4.0)
+			player_threw_utility.emit(self, GameEnums.UtilityType.HEAL, global_position, fwd_u)
 
-	# Interaction signal (objective plant/defuse or pickup)
-	player_interact_pulse.emit(self, PlayerInput.has_btn(inp, PlayerInput.BTN_INTERACT))
+	# Sage-style Heal-Over-Time tick (server authoritative)
+	if is_server_sim and heal_remaining > 0.0:
+		if health_comp.health >= health_comp.max_health:
+			heal_remaining = 0.0
+		else:
+			var step_heal: float = minf(heal_remaining, heal_rate * delta)
+			var gained: float = health_comp.heal(step_heal)
+			heal_remaining = maxf(0.0, heal_remaining - step_heal)
+			if gained > 0.001:
+				heal_glow = 0.16
 
-	# Weapon simulation
+	# Interaction signal (objective plant/defuse or pickup; also allow LMB when holding bomb slot)
+	var holding_interact: bool = PlayerInput.has_btn(inp, PlayerInput.BTN_INTERACT)
+	if not holding_interact and equipped_ability == GameEnums.UtilityType.NONE and inventory != null and inventory.active_slot == GameEnums.WeaponSlot.OBJECTIVE and inventory.has_objective:
+		holding_interact = PlayerInput.has_btn(inp, PlayerInput.BTN_FIRE)
+	player_interact_pulse.emit(self, holding_interact)
+
+	# Weapon simulation (paused while an ability is equipped so LMB/RMB cast cleanly)
 	var hspd: float = Vector2(velocity.x, velocity.z).length()
-	var fire_down: bool = allow_fire and PlayerInput.has_btn(inp, PlayerInput.BTN_FIRE)
-	var alt_down: bool = PlayerInput.has_btn(inp, PlayerInput.BTN_ALT_FIRE)
-	var reload_down: bool = PlayerInput.has_btn(inp, PlayerInput.BTN_RELOAD)
+	var can_use_gun: bool = (equipped_ability == GameEnums.UtilityType.NONE) and not locked_for_objective
+	var fire_down: bool = allow_fire and can_use_gun and PlayerInput.has_btn(inp, PlayerInput.BTN_FIRE)
+	var alt_down: bool = can_use_gun and PlayerInput.has_btn(inp, PlayerInput.BTN_ALT_FIRE)
+	var reload_down: bool = can_use_gun and PlayerInput.has_btn(inp, PlayerInput.BTN_RELOAD)
 	var seq: int = int(inp.get("seq", 0))
 	weapon_ctrl.step(
 		delta,
@@ -612,18 +958,17 @@ func _try_step_up(wish_dir: Vector3, max_h: float, is_air_ledge: bool) -> bool:
 		return false
 	var dest_xform: Transform3D = raised_xform
 	dest_xform.origin += step_fwd
-	var down_col: KinematicCollision3D = KinematicCollision3D.new()
-	if not test_move(dest_xform, Vector3(0.0, -max_h - 0.05, 0.0), down_col):
+	if not test_move(dest_xform, Vector3(0.0, -max_h - 0.05, 0.0), _step_col):
 		return false
-	var hit_normal: Vector3 = down_col.get_normal()
+	var hit_normal: Vector3 = _step_col.get_normal()
 	if hit_normal.y < 0.7:
 		return false
-	var land_pos: Vector3 = dest_xform.origin + down_col.get_travel()
+	var land_pos: Vector3 = dest_xform.origin + _step_col.get_travel()
 	var rise: float = land_pos.y - global_position.y
 	if rise <= 0.005 or rise > max_h + 0.01:
 		return false
 	if is_air_ledge:
-		var hit_obj: Object = down_col.get_collider()
+		var hit_obj: Object = _step_col.get_collider()
 		if hit_obj is CollisionObject3D:
 			if ((hit_obj as CollisionObject3D).collision_layer & GameEnums.LAYER_WORLD) == 0:
 				return false
@@ -676,11 +1021,10 @@ func resolve_player_overlap() -> void:
 		var push: float = min_dist - dist
 		# Test only against world/barriers so separation never pushes a player through a wall
 		collision_mask = world_mask
-		var col: KinematicCollision3D = KinematicCollision3D.new()
-		var hit_wall: bool = test_move(global_transform, n * push, col)
+		var hit_wall: bool = test_move(global_transform, n * push, _overlap_col)
 		collision_mask = saved_mask
 		if hit_wall:
-			global_position += col.get_travel()
+			global_position += _overlap_col.get_travel()
 		else:
 			global_position += n * push
 		var vn: float = velocity.x * n.x + velocity.z * n.z
@@ -700,26 +1044,61 @@ func get_horizontal_speed() -> float:
 	return Vector2(velocity.x, velocity.z).length()
 
 func _process(delta: float) -> void:
-	if flash_amount > 0.0:
-		flash_amount = maxf(0.0, flash_amount - delta * 0.45)
+	if flash_hold_timer > 0.0:
+		flash_hold_timer = maxf(0.0, flash_hold_timer - delta)
+	elif flash_amount > 0.0:
+		flash_amount = maxf(0.0, flash_amount - delta * 0.62)
+	if heal_glow > 0.0:
+		heal_glow = maxf(0.0, heal_glow - delta * 0.25)
 
-	# Smooth landing camera dip recovery
-	if is_local_player and camera_pivot != null:
-		_land_dip_offset = lerpf(_land_dip_offset, 0.0, clampf(delta * 11.0, 0.0, 1.0))
-		var base_eye: float = crouching_eye_y if is_crouched else standing_eye_y
-		camera_pivot.position.y = base_eye - _land_dip_offset
+	# Smooth landing camera dip recovery, visual crouch eye height & prediction error offset
+	if _is_first_person_view() and camera_pivot != null:
+		var smooth_11: float = 1.0 - exp(-11.0 * delta)
+		var smooth_16: float = 1.0 - exp(-16.0 * delta)
+		var smooth_pred: float = 1.0 - exp(-PREDICTION_SMOOTH_RATE * delta)
+		_land_dip_offset = lerpf(_land_dip_offset, 0.0, smooth_11)
+		var target_eye: float = crouching_eye_y if is_crouched else standing_eye_y
+		_visual_eye_y = lerpf(_visual_eye_y, target_eye, smooth_16)
+		if is_local_player:
+			if _prediction_visual_offset.length_squared() > 0.000001:
+				_prediction_visual_offset = _prediction_visual_offset.lerp(Vector3.ZERO, smooth_pred)
+			else:
+				_prediction_visual_offset = Vector3.ZERO
+			var sub_tick_off: Vector3 = Vector3.ZERO
+			if _has_phys_interp:
+				var frac: float = Engine.get_physics_interpolation_fraction()
+				var d_phys: Vector3 = global_position - _prev_phys_pos
+				# Skip interpolation across teleports/respawns
+				if d_phys.length_squared() < 4.0:
+					sub_tick_off = _prev_phys_pos.lerp(global_position, frac) - global_position
+			var local_pred_off: Vector3 = Basis(Vector3.UP, -rotation.y) * (_prediction_visual_offset + sub_tick_off)
+			camera_pivot.position = Vector3(local_pred_off.x, _visual_eye_y - _land_dip_offset + local_pred_off.y, local_pred_off.z)
+		else:
+			camera_pivot.position = Vector3(0.0, _visual_eye_y - _land_dip_offset, 0.0)
 		# Smooth subtle camera recoil punch display
-		_cam_recoil_punch = _cam_recoil_punch.lerp(Vector2.ZERO, clampf(delta * 10.0, 0.0, 1.0))
+		_cam_recoil_punch = _cam_recoil_punch.lerp(Vector2.ZERO, smooth_11)
 		camera_pivot.rotation.x = clampf(aim_pitch + deg_to_rad(_cam_recoil_punch.x * 0.45), deg_to_rad(-89.0), deg_to_rad(89.0))
 		camera_pivot.rotation.y = deg_to_rad(_cam_recoil_punch.y * 0.35)
 		if viewmodel != null:
+			var vel_for_vm: Vector3 = velocity
+			if not is_local_player and not is_server_sim:
+				var dt_safe: float = maxf(delta, 0.001)
+				vel_for_vm = (global_position - _last_interp_pos) / dt_safe
+				_last_interp_pos = global_position
+			var local_v: Vector3 = Basis(Vector3.UP, -aim_yaw) * Vector3(vel_for_vm.x, 0.0, vel_for_vm.z)
+			var hspd_vm: float = Vector2(vel_for_vm.x, vel_for_vm.z).length()
+			var strafe_ratio: float = clampf(local_v.x / maxf(1.0, max_run_speed), -1.0, 1.0)
 			viewmodel.update_viewmodel(
 				delta,
-				get_horizontal_speed(),
+				hspd_vm,
 				is_on_floor(),
 				weapon_ctrl.is_ads,
 				weapon_ctrl.reload_timer > 0.0,
-				weapon_ctrl.equip_timer > 0.0
+				weapon_ctrl.equip_timer > 0.0,
+				aim_yaw,
+				aim_pitch,
+				strafe_ratio,
+				vel_for_vm.y
 			)
 	elif not is_local_player and visual != null:
 		var spd: float = global_position.distance_to(_last_interp_pos) / maxf(delta, 0.001)

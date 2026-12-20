@@ -13,6 +13,7 @@ enum GameModeType {
 	QUICK_PLAY = 1,
 	DEATHMATCH = 2,
 	PRACTICE = 3,
+	SKIRMISH = 4,
 }
 
 enum RoundPhase {
@@ -67,9 +68,11 @@ enum HitZone {
 
 enum UtilityType {
 	NONE = 0,
-	SMOKE = 1,
-	FLASH = 2,
-	DISRUPT = 3,
+	SMOKE = 1,    # Brimstone-style Sky Smoke
+	FLASH = 2,    # Phoenix-style Curveball Flash
+	DISRUPT = 3,  # Legacy disruption field
+	MOLLY = 4,    # Phoenix-style Hot Hands molly
+	HEAL = 5,     # Sage-style Healing Orb
 }
 
 enum ArmorType {
@@ -138,6 +141,8 @@ static func mode_name(mode: int) -> String:
 			return "Deathmatch"
 		GameModeType.PRACTICE:
 			return "Practice Range"
+		GameModeType.SKIRMISH:
+			return "Skirmish"
 		_:
 			return "Unknown"
 
@@ -155,21 +160,89 @@ static func difficulty_name(diff: int) -> String:
 static func utility_name(u: int) -> String:
 	match u:
 		UtilityType.SMOKE:
-			return "Smoke"
+			return "Sky Smoke"
 		UtilityType.FLASH:
-			return "Flash"
+			return "Curveball"
 		UtilityType.DISRUPT:
 			return "Disruption"
+		UtilityType.MOLLY:
+			return "Hot Hands"
+		UtilityType.HEAL:
+			return "Healing Orb"
 		_:
 			return "None"
+
+static func can_damage(attacker_team: int, victim_team: int, attacker_id: int, victim_id: int) -> bool:
+	if attacker_id == victim_id:
+		return false
+	if attacker_team == Team.NONE or victim_team == Team.NONE:
+		return false
+	if attacker_team == Team.FREE_FOR_ALL or victim_team == Team.FREE_FOR_ALL:
+		return true
+	return attacker_team != victim_team
 
 static func utility_cost(u: int) -> int:
 	match u:
 		UtilityType.SMOKE:
-			return 200
+			return 100
 		UtilityType.FLASH:
 			return 200
 		UtilityType.DISRUPT:
 			return 300
+		UtilityType.MOLLY:
+			return 200
+		UtilityType.HEAL:
+			return 200
 		_:
 			return 0
+
+static func utility_max_charges(u: int) -> int:
+	match u:
+		UtilityType.SMOKE:
+			return 3
+		UtilityType.FLASH:
+			return 2
+		UtilityType.DISRUPT:
+			return 2
+		UtilityType.MOLLY:
+			return 1
+		UtilityType.HEAL:
+			return 1
+		_:
+			return 0
+
+static func utility_key_label(u: int) -> String:
+	var action: String = ""
+	match u:
+		UtilityType.SMOKE:
+			action = "utility_smoke"
+		UtilityType.FLASH:
+			action = "utility_flash"
+		UtilityType.MOLLY:
+			action = "utility_molly"
+		UtilityType.HEAL:
+			action = "utility_heal"
+		UtilityType.DISRUPT:
+			action = "utility_disrupt"
+		_:
+			return ""
+	if Engine.is_in_physics_frame() or Engine.get_main_loop() != null:
+		var tree: SceneTree = Engine.get_main_loop() as SceneTree
+		if tree != null and tree.root != null and tree.root.has_node("SettingsManager"):
+			var sm: Node = tree.root.get_node("SettingsManager")
+			var lbl: String = str(sm.call("get_keybind_label", action))
+			if not lbl.is_empty() and lbl != "Unbound":
+				return lbl
+	match u:
+		UtilityType.SMOKE:
+			return "Q"
+		UtilityType.FLASH:
+			return "E"
+		UtilityType.MOLLY:
+			return "C"
+		UtilityType.HEAL:
+			return "X"
+		UtilityType.DISRUPT:
+			return ""
+		_:
+			return ""

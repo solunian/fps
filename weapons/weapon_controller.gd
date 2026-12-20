@@ -1,7 +1,7 @@
 class_name WeaponController
 extends Node
 
-signal fired(weapon: WeaponResource, shot_origin: Vector3, shot_dirs: PackedVector3Array, shot_index: int)
+signal fired(weapon: WeaponResource, shot_origin: Vector3, shot_dirs: PackedVector3Array, shot_index: int, is_alt: bool)
 signal reload_started(duration: float)
 signal reload_finished
 signal ammo_changed(mag: int, reserve: int, weapon_id: String)
@@ -75,15 +75,17 @@ func _set_zoom(level: int) -> void:
 		zoom_level = valid_level
 		is_ads = new_ads
 		is_scoped = new_scoped
-		var fov_target: float = SettingsManager.fov
+		var fov_target: float = SettingsManager.LOCKED_HORIZONTAL_FOV
+		# Weapon ads_fov values are authored relative to a 90° base FOV; scale to locked 103° H-FOV.
+		var fov_scale: float = SettingsManager.LOCKED_HORIZONTAL_FOV / 90.0
 		if valid_level == 1 and current_weapon != null:
-			fov_target = current_weapon.ads_fov
+			fov_target = current_weapon.ads_fov * fov_scale
 		elif valid_level == 2 and current_weapon != null:
-			fov_target = current_weapon.secondary_zoom_fov
+			fov_target = current_weapon.secondary_zoom_fov * fov_scale
 		ads_changed.emit(is_ads, is_scoped, fov_target)
 
 func _cycle_zoom() -> void:
-	if current_weapon == null or not current_weapon.can_ads:
+	if current_weapon == null or not current_weapon.can_ads or reload_timer > 0.0 or equip_timer > 0.0:
 		return
 	if zoom_level == 0:
 		_set_zoom(1)
@@ -135,7 +137,7 @@ func step(
 	aim_basis: Basis,
 	rng_seed: int
 ) -> Dictionary:
-	var result: Dictionary = {"fired": false, "dirs": PackedVector3Array(), "recoil_kick": Vector2.ZERO}
+	var result: Dictionary = {"fired": false, "dirs": PackedVector3Array(), "recoil_kick": Vector2.ZERO, "is_alt": false}
 	if current_weapon == null:
 		return result
 
@@ -147,6 +149,8 @@ func step(
 
 	# Reload handling
 	if reload_timer > 0.0:
+		if is_ads or is_scoped or zoom_level > 0:
+			_set_zoom(0)
 		reload_timer -= delta
 		if reload_timer <= 0.0:
 			reload_timer = 0.0
@@ -154,7 +158,7 @@ func step(
 	elif reload_down and can_reload():
 		start_reload()
 
-	# Alt-fire: Classic 3-round burst OR ADS / dual-zoom scope toggle
+	# Alt-fire: Classic 3-round burst, knife heavy stab, OR ADS / dual-zoom scope toggle
 	var alt_just_pressed: bool = alt_down and not _alt_was_down
 	if alt_just_pressed:
 		if current_weapon.alt_burst_count > 1 and equip_timer <= 0.0 and reload_timer <= 0.0 and fire_cooldown <= 0.0:
@@ -162,12 +166,19 @@ func step(
 				var shots_to_fire: int = mini(current_weapon.alt_burst_count, mag if not infinite_ammo else current_weapon.alt_burst_count)
 				var burst_dirs: PackedVector3Array = PackedVector3Array()
 				for bi: int in range(shots_to_fire):
-					var br: Dictionary = _perform_shot(aim_origin, aim_basis, horiz_speed, grounded, crouched, rng_seed + bi * 31, true)
+					var br: Dictionary = _perform_shot(aim_origin, aim_basis, horiz_speed, grounded, crouched, rng_seed + bi * 31, true, true)
 					burst_dirs.append_array(br["dirs"] as PackedVector3Array)
 				result["fired"] = true
 				result["dirs"] = burst_dirs
+				result["is_alt"] = true
 				fire_cooldown = 0.48
-		elif current_weapon.can_ads:
+		elif current_weapon.fire_mode == GameEnums.FireMode.MELEE and current_weapon.alt_melee_damage > 0.0 and equip_timer <= 0.0 and reload_timer <= 0.0 and fire_cooldown <= 0.0:
+			var mr_alt: Dictionary = _perform_shot(aim_origin, aim_basis, horiz_speed, grounded, crouched, rng_seed, false, true)
+			result["fired"] = true
+			result["dirs"] = mr_alt["dirs"]
+			result["is_alt"] = true
+			fire_cooldown = current_weapon.alt_melee_cooldown if current_weapon.alt_melee_cooldown > 0.0 else current_weapon.get_fire_interval(false) * 2.0
+		elif current_weapon.can_ads and reload_timer <= 0.0 and equip_timer <= 0.0:
 			_cycle_zoom()
 
 	# Recoil & spread recovery
@@ -231,7 +242,7 @@ func step(
 	_alt_was_down = alt_down
 	return result
 
-func _perform_shot(aim_origin: Vector3, aim_basis: Basis, horiz_speed: float, grounded: bool, crouched: bool, rng_seed: int, extra_alt_spread: bool = false) -> Dictionary:
+func _perform_shot(aim_origin: Vector3, aim_basis: Basis, horiz_speed: float, grounded: bool, crouched: bool, rng_seed: int, extra_alt_spread: bool = false, is_alt_attack: bool = false) -> Dictionary:
 	var spread_deg: float = compute_spread_deg(horiz_speed, grounded, crouched)
 	if extra_alt_spread:
 		spread_deg += 2.8 # Classic right-click burst fan
@@ -276,7 +287,7 @@ func _perform_shot(aim_origin: Vector3, aim_basis: Basis, horiz_speed: float, gr
 		if current_weapon.has_scope and current_weapon.fire_rate_rpm < 120.0:
 			_set_zoom(0)
 
-	fired.emit(current_weapon, aim_origin, dirs, shot_index - 1)
+	fired.emit(current_weapon, aim_origin, dirs, shot_index - 1, is_alt_attack)
 	return {"dirs": dirs, "recoil_kick": kick}
 
 func can_reload() -> bool:

@@ -2,7 +2,7 @@ extends Node
 
 # Match configuration synced from lobby / CLI
 var game_mode: int = GameEnums.GameModeType.COMPETITIVE
-var map_name: String = "warehouse"
+var map_name: String = "ascent"
 var max_players: int = 4 # Default 2v2 for small LAN matches
 var rounds_to_win: int = 13
 var short_match: bool = false
@@ -36,7 +36,7 @@ func apply_mode_defaults(mode: int) -> void:
 	game_mode = mode
 	match mode:
 		GameEnums.GameModeType.COMPETITIVE:
-			map_name = "warehouse"
+			map_name = MapRegistry.get_default_map_for_mode(mode)
 			rounds_to_win = 7 if short_match else 13
 			prep_time = 25.0
 			round_time = 100.0
@@ -45,7 +45,7 @@ func apply_mode_defaults(mode: int) -> void:
 			loss_rewards = [1900, 2400, 2900]
 			is_offline_practice = false
 		GameEnums.GameModeType.QUICK_PLAY:
-			map_name = "warehouse"
+			map_name = MapRegistry.get_default_map_for_mode(mode)
 			rounds_to_win = 5
 			prep_time = 12.0
 			round_time = 75.0
@@ -53,13 +53,22 @@ func apply_mode_defaults(mode: int) -> void:
 			win_reward = 3800
 			loss_rewards = [2600, 3200, 3600]
 			is_offline_practice = false
+		GameEnums.GameModeType.SKIRMISH:
+			map_name = MapRegistry.get_default_map_for_mode(mode)
+			rounds_to_win = 5
+			prep_time = 10.0
+			round_time = 45.0
+			starting_credits = 2900
+			win_reward = 4200
+			loss_rewards = [3200, 3600, 4000]
+			is_offline_practice = false
 		GameEnums.GameModeType.DEATHMATCH:
-			map_name = "arena"
+			map_name = MapRegistry.get_default_map_for_mode(mode)
 			prep_time = 0.0
 			round_time = deathmatch_duration
 			is_offline_practice = false
 		GameEnums.GameModeType.PRACTICE:
-			map_name = "arena"
+			map_name = MapRegistry.get_default_map_for_mode(mode)
 			prep_time = 0.0
 			round_time = 9999.0
 			is_offline_practice = true
@@ -83,6 +92,7 @@ func apply_config_dict(d: Dictionary) -> void:
 		game_mode = int(d["game_mode"])
 	if d.has("map_name"):
 		map_name = str(d["map_name"])
+	map_name = MapRegistry.sanitize_map_for_mode(map_name, game_mode)
 	if d.has("max_players"):
 		max_players = clampi(int(d["max_players"]), 2, 10)
 	if d.has("short_match"):
@@ -114,6 +124,13 @@ func apply_config_dict(d: Dictionary) -> void:
 			starting_credits = 1600
 			win_reward = 3800
 			loss_rewards = [2600, 3200, 3600]
+		GameEnums.GameModeType.SKIRMISH:
+			rounds_to_win = 5
+			prep_time = 10.0
+			round_time = 45.0
+			starting_credits = 2900
+			win_reward = 4200
+			loss_rewards = [3200, 3600, 4000]
 		GameEnums.GameModeType.DEATHMATCH:
 			prep_time = 0.0
 			round_time = deathmatch_duration
@@ -122,4 +139,7 @@ func apply_config_dict(d: Dictionary) -> void:
 			round_time = 9999.0
 
 func go_to_scene(scene_path: String) -> void:
+	if scene_path == "res://scenes/game_world.tscn" and DisplayServer.get_name() != "headless" and not is_dedicated_server and LoadingScreen != null:
+		LoadingScreen.load_scene(scene_path)
+		return
 	get_tree().change_scene_to_file(scene_path)

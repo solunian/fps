@@ -160,6 +160,8 @@ func get_state_dict() -> Dictionary:
 	}
 
 func apply_state_dict(d: Dictionary) -> void:
+	var old_phase: int = phase
+	var old_round: int = round_number
 	phase = int(d.get("phase", phase))
 	phase_timer = float(d.get("timer", phase_timer))
 	round_number = int(d.get("round", round_number))
@@ -168,4 +170,5 @@ func apply_state_dict(d: Dictionary) -> void:
 	in_overtime = bool(d.get("ot", in_overtime))
 	match_winner = int(d.get("winner", match_winner))
 	sides_swapped = bool(d.get("swapped", sides_swapped))
-	phase_changed.emit(phase, phase_timer, round_number)
+	if phase != old_phase or round_number != old_round:
+		phase_changed.emit(phase, phase_timer, round_number)

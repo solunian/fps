@@ -26,16 +26,16 @@ if [[ ! -d "$TEMPLATE_DIR" ]]; then
   exit 2
 fi
 
-mkdir -p "$PROJECT_DIR/builds/windows" "$PROJECT_DIR/builds/macos"
-rm -f "$PROJECT_DIR/builds/FPS-Windows.zip" "$PROJECT_DIR/builds/FPS-macOS.zip"
+mkdir -p "$PROJECT_DIR/builds/windows" "$PROJECT_DIR/builds/macos" "$PROJECT_DIR/builds/web"
+rm -f "$PROJECT_DIR/builds/FPS-Windows.zip" "$PROJECT_DIR/builds/FPS-macOS.zip" "$PROJECT_DIR/builds/FPS-Web.zip"
 
-echo "[1/4] Importing project..."
+echo "[1/5] Importing project..."
 "$GODOT_BIN" --headless --path "$PROJECT_DIR" --import --quit
 
-echo "[2/4] Exporting Windows x86-64..."
+echo "[2/5] Exporting Windows x86-64..."
 "$GODOT_BIN" --headless --path "$PROJECT_DIR" --export-release "Windows Desktop" "$PROJECT_DIR/builds/windows/FPS.exe"
 
-echo "[3/4] Exporting macOS (Universal: Apple Silicon + Intel)..."
+echo "[3/5] Exporting macOS (Universal: Apple Silicon + Intel)..."
 "$GODOT_BIN" --headless --path "$PROJECT_DIR" --export-release "macOS" "$PROJECT_DIR/builds/macos/FPS.app"
 
 # Ad-hoc sign macOS bundle if no Developer ID certificate is present
@@ -44,9 +44,13 @@ if command -v codesign >/dev/null 2>&1; then
   codesign --force --deep --sign - "$PROJECT_DIR/builds/macos/FPS.app" || true
 fi
 
-echo "[4/4] Packaging ZIP archives..."
+echo "[4/5] Exporting Web (HTML5/WASM)..."
+"$GODOT_BIN" --headless --path "$PROJECT_DIR" --export-release "Web" "$PROJECT_DIR/builds/web/index.html"
+
+echo "[5/5] Packaging ZIP archives..."
 (cd "$PROJECT_DIR/builds/windows" && zip -r -q "$PROJECT_DIR/builds/FPS-Windows.zip" .)
 (cd "$PROJECT_DIR/builds/macos" && zip -r -q "$PROJECT_DIR/builds/FPS-macOS.zip" FPS.app)
+(cd "$PROJECT_DIR/builds/web" && zip -r -q "$PROJECT_DIR/builds/FPS-Web.zip" .)
 
 echo "Done!"
-ls -lh "$PROJECT_DIR/builds/FPS-Windows.zip" "$PROJECT_DIR/builds/FPS-macOS.zip"
+ls -lh "$PROJECT_DIR/builds/FPS-Windows.zip" "$PROJECT_DIR/builds/FPS-macOS.zip" "$PROJECT_DIR/builds/FPS-Web.zip"

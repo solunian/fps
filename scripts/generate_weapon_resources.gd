@@ -455,6 +455,9 @@ func _init() -> void:
 	var knife: WeaponResource = _make_w("knife", "Tactical Knife", GameEnums.WeaponCategory.MELEE, GameEnums.WeaponSlot.MELEE, GameEnums.FireMode.MELEE, 0, 0, 0, 2.0, 0.0, 0.45, 1.0)
 	_dmg(knife, 50.0, 75.0, 50.0, 50.0, 50.0, 75.0, 50.0, 50.0)
 	knife.max_range = 2.4
+	knife.alt_melee_damage = 75.0
+	knife.alt_melee_backstab_damage = 150.0
+	knife.alt_melee_cooldown = 1.0
 	knife.recoil_pattern = PackedVector2Array([Vector2(0.0, 0.0)])
 	knife.first_shot_spread = 0.0
 	knife.base_spread = 0.0

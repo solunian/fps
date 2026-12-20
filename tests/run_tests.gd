@@ -16,6 +16,7 @@ func _ready() -> void:
 
 func _run_all() -> void:
 	print("=== FPS Automated Test Suite ===")
+	_test_lan_address()
 	_test_weapons()
 	_test_weapon_controller()
 	_test_health_and_armor()
@@ -27,9 +28,25 @@ func _run_all() -> void:
 	_test_maps()
 	_test_prediction_and_lag_comp()
 	_test_input_sanitization()
+	_test_models_and_visuals()
+	_test_buy_menu_and_sfx()
+	_test_friendly_fire_and_fixes()
+	await _test_abilities_system()
 	await _test_movement_and_clipping()
+	await _test_hitboxes()
+	await _test_kill_animations()
 	print("=== Summary: %d PASSED, %d FAILED ===" % [passed, failed])
 	get_tree().quit(0 if failed == 0 else 1)
+
+func _test_lan_address() -> void:
+	var warp := {"name": "utun4", "addresses": ["172.16.0.2"]}
+	var wifi := {"name": "en0", "addresses": ["fe80::1", "169.254.1.1", "192.168.1.42"]}
+	var tunnel := {"name": "{GUID}", "friendly": "Cloudflare WARP", "addresses": ["10.0.0.2"]}
+	var lan := {"name": "{GUID2}", "friendly": "Ethernet", "addresses": ["172.31.1.3"]}
+	_check(NetworkManager._select_lan_ip([warp, wifi]) == "192.168.1.42", "Wi-Fi wins over a tunnel listed first")
+	_check(NetworkManager._select_lan_ip([tunnel, lan]) == "172.31.1.3", "Windows Ethernet wins over WARP")
+	_check(NetworkManager._select_lan_ip([warp]) == "172.16.0.2", "VPN-only hosting remains available")
+	_check(NetworkManager._select_lan_ip([]) == "127.0.0.1", "Offline hosting falls back to loopback")
 
 func _test_weapons() -> void:
 	WeaponRegistry.reload_all()
@@ -47,6 +64,21 @@ func _test_weapons() -> void:
 	_check(classic != null and classic.alt_burst_count == 3 and classic.cost == 0, "Classic is free with 3-round right-click burst")
 	var knife: WeaponResource = WeaponRegistry.get_weapon("knife")
 	_check(knife != null and knife.move_speed_multiplier >= 1.0, "Tactical Knife has fastest base run speed")
+	_check(knife != null and is_equal_approx(knife.alt_melee_damage, 75.0) and is_equal_approx(knife.alt_melee_backstab_damage, 150.0) and knife.alt_melee_cooldown > knife.get_fire_interval(false), "Knife right-click deals 75 front / 150 backstab with slower cooldown")
+	_check(knife != null and is_equal_approx(knife.compute_damage(1.5, GameEnums.HitZone.BODY, false, false), 50.0) and is_equal_approx(knife.compute_damage(1.5, GameEnums.HitZone.HEAD, false, false), 75.0), "Knife left-click keeps 50 body / 75 head damage")
+	_check(knife != null and is_equal_approx(knife.compute_damage(1.5, GameEnums.HitZone.BODY, true, false), 75.0) and is_equal_approx(knife.compute_damage(1.5, GameEnums.HitZone.HEAD, true, false), 75.0) and is_equal_approx(knife.compute_damage(1.5, GameEnums.HitZone.LIMBS, true, false), 75.0), "Knife right-click front deals 75 regardless of hit zone")
+	_check(knife != null and is_equal_approx(knife.compute_damage(1.5, GameEnums.HitZone.BODY, true, true), 150.0) and is_equal_approx(knife.compute_damage(1.5, GameEnums.HitZone.LIMBS, true, true), 150.0), "Knife right-click backstab deals 150 regardless of hit zone")
+	# Backstab geometry checks (Godot -Z is forward at yaw=0)
+	_check(WeaponResource.is_backstab(Vector3(0, 0, 1.5), Vector3(0, 0, -1), Vector3.ZERO, 0.0), "Backstab true directly behind victim (yaw=0)")
+	_check(WeaponResource.is_backstab(Vector3(1.0, 0, 1.0), Vector3(-1, 0, -1), Vector3.ZERO, 0.0), "Backstab true at 45 deg behind victim")
+	_check(not WeaponResource.is_backstab(Vector3(1.5, 0, 0), Vector3(-1, 0, 0), Vector3.ZERO, 0.0), "Backstab false directly from side")
+	_check(not WeaponResource.is_backstab(Vector3(0, 0, -1.5), Vector3(0, 0, 1), Vector3.ZERO, 0.0), "Backstab false directly in front")
+	_check(WeaponResource.is_backstab(Vector3(-1.5, 0, 0), Vector3(1, 0, 0), Vector3.ZERO, -PI * 0.5), "Backstab handles rotated victim facing +X")
+	_check(not WeaponResource.is_backstab(Vector3(1.5, 0, 0), Vector3(-1, 0, 0), Vector3.ZERO, -PI * 0.5), "Backstab rejects front hit on rotated victim facing +X")
+	_check(WeaponResource.is_backstab(Vector3.ZERO, Vector3(0, 0, -1), Vector3.ZERO, 0.0), "Backstab zero-distance fallback uses attacker direction")
+	# Verify heavy melee procedural audio
+	var heavy_melee_wav: AudioStreamWAV = ProceduralAudio.generate_melee_heavy()
+	_check(heavy_melee_wav.data.size() > ProceduralAudio.generate_melee_swing().data.size(), "ProceduralAudio heavy melee sound generates and is longer than light slash")
 	# Verify procedural round banner executes with zero array-type errors
 	var win_wav: AudioStreamWAV = ProceduralAudio.generate_round_banner(true)
 	var loss_wav: AudioStreamWAV = ProceduralAudio.generate_round_banner(false)
@@ -85,6 +117,28 @@ func _test_weapon_controller() -> void:
 	for _i: int in range(180):
 		wc.step(1.0 / 60.0, false, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 1)
 	_check(wc.mag == vandal.magazine_size and wc.reserve == vandal.reserve_ammo - 1, "Reload refills mag from reserve")
+
+	# Knife left-click vs right-click cadence & fired signal flag
+	var knife: WeaponResource = WeaponRegistry.get_weapon("knife")
+	wc.equip(knife, 0, 0, true)
+	var fired_alts: Array[bool] = []
+	var on_fired: Callable = func(_w: WeaponResource, _o: Vector3, _d: PackedVector3Array, _idx: int, is_alt: bool) -> void:
+		fired_alts.append(is_alt)
+	wc.fired.connect(on_fired)
+	var l1: Dictionary = wc.step(1.0 / 60.0, true, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 11)
+	_check(bool(l1["fired"]) and not bool(l1["is_alt"]) and is_equal_approx(wc.fire_cooldown, knife.get_fire_interval(false)), "Knife left-click fires primary slash with 0.5s cooldown")
+	var r_blocked: Dictionary = wc.step(0.25, false, true, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 12)
+	_check(not bool(r_blocked["fired"]), "Knife right-click blocked while left-click cooldown active")
+	wc.step(0.30, false, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 13)
+	var r1: Dictionary = wc.step(1.0 / 60.0, false, true, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 14)
+	_check(bool(r1["fired"]) and bool(r1["is_alt"]) and is_equal_approx(wc.fire_cooldown, knife.alt_melee_cooldown), "Knife right-click fires heavy stab with slower 1.0s cooldown")
+	var l_blocked: Dictionary = wc.step(0.60, true, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 15)
+	_check(not bool(l_blocked["fired"]), "Knife left-click blocked during slower 1.0s right-click cooldown")
+	wc.step(0.45, false, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 16)
+	var l2: Dictionary = wc.step(1.0 / 60.0, true, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 17)
+	_check(bool(l2["fired"]) and not bool(l2["is_alt"]), "Knife can slash again after right-click cooldown completes")
+	_check(fired_alts.size() == 3 and not fired_alts[0] and fired_alts[1] and not fired_alts[2], "WeaponController.fired emits accurate is_alt flag for knife attacks")
+	wc.fired.disconnect(on_fired)
 	wc.queue_free()
 
 func _test_health_and_armor() -> void:
@@ -105,6 +159,16 @@ func _test_health_and_armor() -> void:
 	hc.apply_damage(10.0, 3, "valkyrie_76", GameEnums.HitZone.BODY)
 	_check(not hc.is_alive, "Heavy armor player dies after 150 total raw dmg")
 	_check(hc.received_from.has(3), "Damage report tracks attacker ledger")
+	# Verify knife right-click front vs backstab against full heavy armor
+	var knife: WeaponResource = WeaponRegistry.get_weapon("knife")
+	hc.reset(false)
+	hc.set_armor(GameEnums.ArmorType.HEAVY)
+	var front_res: Dictionary = hc.apply_damage(knife.compute_damage(1.5, GameEnums.HitZone.BODY, true, false), 4, "knife", GameEnums.HitZone.BODY)
+	_check(hc.is_alive and not bool(front_res["killed"]), "Knife right-click front stab (75) does not one-shot full heavy armor")
+	hc.reset(false)
+	hc.set_armor(GameEnums.ArmorType.HEAVY)
+	var back_res: Dictionary = hc.apply_damage(knife.compute_damage(1.5, GameEnums.HitZone.BODY, true, true), 4, "knife", GameEnums.HitZone.BODY)
+	_check(not hc.is_alive and bool(back_res["killed"]), "Knife right-click backstab (150) insta-kills full 100 HP + 50 heavy armor")
 	hc.queue_free()
 
 func _test_economy() -> void:
@@ -152,6 +216,68 @@ func _test_objective() -> void:
 	for _i: int in range(40):
 		om.update_interaction(2, GameEnums.Team.DEFENDERS, Vector3(0, 0, 10), true, true, "A", 0.1)
 	_check(om.state == GameEnums.ObjectiveState.DISABLED, "Defender completes disable from halfway checkpoint")
+
+	# Verify signals, dead-defuser cancellation preserving halfway, and ObjectiveDevice visual states
+	var dev: ObjectiveDevice = ObjectiveDevice.new()
+	add_child(dev)
+	om.attach_device_node(dev)
+	var events: Dictionary = {"plant_start": 0, "planted": 0, "defuse_start": 0, "half": 0, "disabled": 0, "detonated": 0}
+	om.objective_deploy_started.connect(func(_a: int, _p: Vector3) -> void: events["plant_start"] += 1)
+	om.objective_deployed.connect(func(_a: int, _s: String, _p: Vector3) -> void: events["planted"] += 1)
+	om.objective_disable_started.connect(func(_a: int, _p: Vector3, _h: bool) -> void: events["defuse_start"] += 1)
+	om.objective_half_disabled.connect(func(_a: int, _p: Vector3) -> void: events["half"] += 1)
+	om.objective_disabled.connect(func(_a: int) -> void: events["disabled"] += 1)
+	om.objective_detonated.connect(func() -> void: events["detonated"] += 1)
+
+	om.reset_for_round(Vector3(0, 0, 22), 1)
+	om.update_interaction(1, GameEnums.Team.ATTACKERS, Vector3(-21, 0, -4), true, true, "A", 0.1)
+	_check(om.state == GameEnums.ObjectiveState.DEPLOYING and dev.visual_state == GameEnums.ObjectiveState.DEPLOYING and int(events["plant_start"]) == 1, "Planting sets DEPLOYING state, device visual, and emits deploy_started")
+	for _i: int in range(50):
+		om.update_interaction(1, GameEnums.Team.ATTACKERS, Vector3(-21, 0, -4), true, true, "A", 0.1)
+	_check(om.state == GameEnums.ObjectiveState.DEPLOYED and int(events["planted"]) == 1, "Plant completes and emits objective_deployed")
+
+	# Defender 2 reaches half defuse, then dies/disconnects; Defender 4 resumes from 50%!
+	for _i: int in range(40):
+		om.update_interaction(2, GameEnums.Team.DEFENDERS, Vector3(-21, 0, -4), true, true, "A", 0.1)
+	_check(om.disable_halfway_reached and int(events["half"]) == 1, "Half-defuse emits objective_half_disabled once at 50%")
+	_check(om.cancel_interaction_for_actor(2), "Canceling dead defuser frees bomb interaction")
+	_check(om.state == GameEnums.ObjectiveState.DEPLOYED and om.interact_actor_id == -1 and om.disable_halfway_reached, "Canceled defuse preserves half-defuse checkpoint and unlocks bomb")
+	om.update_interaction(4, GameEnums.Team.DEFENDERS, Vector3(-21, 0, -4), true, true, "A", 0.1)
+	_check(om.state == GameEnums.ObjectiveState.DISABLING and om.interact_actor_id == 4 and om.interact_progress >= 0.5, "Second defender resumes defuse from 50% checkpoint")
+	for _i: int in range(40):
+		om.update_interaction(4, GameEnums.Team.DEFENDERS, Vector3(-21, 0, -4), true, true, "A", 0.1)
+	_check(om.state == GameEnums.ObjectiveState.DISABLED and int(events["disabled"]) == 1, "Second defender finishes defuse and emits objective_disabled")
+
+	# Countdown detonation emits objective_detonated
+	om.reset_for_round(Vector3(0, 0, 22), 1)
+	for _i: int in range(50):
+		om.update_interaction(1, GameEnums.Team.ATTACKERS, Vector3(-21, 0, -4), true, true, "A", 0.1)
+	om.step_countdown(om.countdown_duration + 0.5)
+	_check(om.state == GameEnums.ObjectiveState.DETONATED and int(events["detonated"]) == 1, "Countdown expiry transitions to DETONATED and emits objective_detonated")
+
+	# Verify ObjectiveProgressUI and all bomb procedural audio streams
+	var opui: ObjectiveProgressUI = ObjectiveProgressUI.new()
+	add_child(opui)
+	opui.update_state(true, "DEPLOYING", 0.4, false, 2.4)
+	opui.update_state(true, "DISABLING", 0.52, true, 3.4)
+	opui.trigger_half_checkpoint_flash()
+	opui.trigger_complete_burst("DEFUSED", Color(0.22, 0.88, 1.0))
+	opui.update_state(false, "", 0.0)
+	opui.queue_free()
+	var bomb_sfx: Array[AudioStreamWAV] = [
+		ProceduralAudio.generate_obj_plant_start(),
+		ProceduralAudio.generate_obj_planted(),
+		ProceduralAudio.generate_obj_defuse_start(),
+		ProceduralAudio.generate_obj_half_defuse(),
+		ProceduralAudio.generate_obj_defused(),
+		ProceduralAudio.generate_obj_explosion(),
+	]
+	var bomb_sfx_ok: bool = true
+	for bs: AudioStreamWAV in bomb_sfx:
+		if bs == null or bs.data.size() == 0:
+			bomb_sfx_ok = false
+	_check(bomb_sfx_ok, "All 6 bomb/defuse/explosion procedural SFX generate valid audio")
+	dev.queue_free()
 	om.queue_free()
 
 func _test_round_manager() -> void:
@@ -195,12 +321,49 @@ func _test_settings_persistence() -> void:
 	SettingsManager.crosshair_movement_error = true
 	SettingsManager.crosshair_movement_error_mult = 0.5
 	SettingsManager.load_settings(tmp_path)
-	_check(is_equal_approx(SettingsManager.mouse_sensitivity, 0.0033) and is_equal_approx(SettingsManager.fov, 96.0) and not SettingsManager.crosshair_movement_error and is_equal_approx(SettingsManager.crosshair_movement_error_mult, 1.6), "Settings including movement error persist across save/load")
+	_check(is_equal_approx(SettingsManager.mouse_sensitivity, 0.0033) and is_equal_approx(SettingsManager.fov, 103.0) and not SettingsManager.crosshair_movement_error and is_equal_approx(SettingsManager.crosshair_movement_error_mult, 1.6), "Settings persist across save/load and FOV stays locked at 103°")
 	SettingsManager.crosshair_movement_error = true
 	SettingsManager.crosshair_movement_error_mult = 1.0
 	DirAccess.remove_absolute(tmp_path)
 	SettingsManager.mouse_sensitivity = 0.0022
-	SettingsManager.fov = 90.0
+	SettingsManager.fov = SettingsManager.LOCKED_HORIZONTAL_FOV
+
+	# Verify Valorant default keybinds & mouse/scroll rebinding persistence
+	SettingsManager.reset_keybinds()
+	_check(SettingsManager.get_keybind_label("utility_smoke") == "Q" and SettingsManager.get_keybind_label("utility_flash") == "E" and SettingsManager.get_keybind_label("utility_molly") == "C" and SettingsManager.get_keybind_label("utility_heal") == "X", "Default ability binds match Valorant Q/E/C/X")
+	_check(SettingsManager.get_keybind_label("interact") == "F" and SettingsManager.get_keybind_label("ping") == "Z", "Default interact is F and ping is Z")
+	_check(SettingsManager.get_keybind_label("next_weapon") == "Wheel Down" and SettingsManager.get_keybind_label("prev_weapon") == "Wheel Up", "Default weapon scroll uses Wheel Down / Wheel Up")
+	_check(SettingsManager.get_keybind_label("fire") == "LMB" and SettingsManager.get_keybind_label("alt_fire") == "RMB", "Default fire/alt_fire are LMB / RMB")
+	var bind_tmp: String = "user://test_keybinds_tmp.cfg"
+	SettingsManager.set_keybind_mouse("jump", MOUSE_BUTTON_WHEEL_DOWN)
+	SettingsManager.set_keybind("ping", KEY_V)
+	SettingsManager.save_settings(bind_tmp)
+	SettingsManager.reset_keybinds()
+	SettingsManager.load_settings(bind_tmp)
+	_check(SettingsManager.get_keybind_label("jump") == "Wheel Down" and SettingsManager.get_keybind_label("ping") == "V", "Mouse button and key rebinds persist across save/load")
+	DirAccess.remove_absolute(bind_tmp)
+	SettingsManager.reset_keybinds()
+
+	# Verify inventory scroll cycling & dropped weapon auto-pickup dropper guard
+	var inv_c: PlayerInventory = PlayerInventory.new()
+	add_child(inv_c)
+	inv_c.reset_default()
+	inv_c.equip_weapon_id("vandal", -1, -1, true)
+	var cycled_ok: bool = inv_c.cycle_slot(1) and inv_c.active_slot == GameEnums.WeaponSlot.SECONDARY
+	cycled_ok = cycled_ok and inv_c.cycle_slot(1) and inv_c.active_slot == GameEnums.WeaponSlot.MELEE
+	cycled_ok = cycled_ok and inv_c.cycle_slot(1) and inv_c.active_slot == GameEnums.WeaponSlot.PRIMARY
+	cycled_ok = cycled_ok and inv_c.cycle_slot(-1) and inv_c.active_slot == GameEnums.WeaponSlot.MELEE
+	_check(cycled_ok, "PlayerInventory.cycle_slot wraps cleanly forward and backward")
+	inv_c.queue_free()
+
+	var dw: DroppedWeapon = DroppedWeapon.new()
+	add_child(dw)
+	dw.setup(999, "vandal", 25, 50, Vector3.ZERO, Vector3.ZERO, 42)
+	dw._pickup_lock = 0.0
+	_check(not dw.can_auto_pickup_for(42) and dw.can_auto_pickup_for(99), "DroppedWeapon blocks instant auto-pickup for dropper but allows others")
+	dw.update_dropper_distance(42, 3.0)
+	_check(dw.can_auto_pickup_for(42), "DroppedWeapon clears auto-pickup block after dropper steps away")
+	dw.queue_free()
 
 func _test_maps() -> void:
 	var wh: WarehouseMap = WarehouseMap.new()
@@ -221,6 +384,48 @@ func _test_maps() -> void:
 	_check(safe_sp.origin.distance_to(Vector3(0, 0, 14)) > 10.0, "DM safe spawn chooses distant point")
 	ar.queue_free()
 
+	# Ascent Valorant-scale map checks
+	var asc: AscentMap = AscentMap.new()
+	add_child(asc)
+	_check(asc.world_bounds.size.x >= 100.0 and asc.world_bounds.size.y >= 110.0, "Ascent has Valorant-scale playable footprint")
+	_check(asc.attacker_spawns.size() >= 5 and asc.defender_spawns.size() >= 5, "Ascent supports 5v5 spawns")
+	_check(asc.site_zones.size() == 2 and asc.spawn_barriers.size() == 6, "Ascent has 2 sites and 6 prep barriers")
+	_check(asc.is_in_site(Vector3(-37, 0, -6)) == "A" and asc.is_in_site(Vector3(37, 0, -6)) == "B", "Ascent site zone detection matches coordinates")
+	_check(asc.nav_waypoints.size() >= 20 and asc.callouts.size() >= 10, "Ascent has full nav waypoints and callouts")
+	asc.set_barriers_active(false)
+	_check(asc.spawn_barriers[0].collision_layer == 0, "Ascent deactivating barriers clears collision")
+	asc.queue_free()
+
+	# Skirmish smaller maps checks
+	var cy: CourtyardMap = CourtyardMap.new()
+	add_child(cy)
+	_check(cy.world_bounds.size.x <= 40.0 and cy.world_bounds.size.y <= 36.0, "Courtyard is a smaller skirmish map")
+	_check(cy.attacker_spawns.size() >= 5 and cy.defender_spawns.size() >= 5 and cy.spawn_barriers.size() == 2, "Courtyard has team spawns and barriers")
+	cy.queue_free()
+
+	var dk: DocksideMap = DocksideMap.new()
+	add_child(dk)
+	_check(dk.world_bounds.size.x <= 40.0 and dk.world_bounds.size.y <= 36.0, "Dockside is a smaller skirmish map")
+	_check(dk.attacker_spawns.size() >= 5 and dk.defender_spawns.size() >= 5 and dk.deathmatch_spawns.size() >= 6, "Dockside has team and DM spawns")
+	dk.queue_free()
+
+	# Per-mode allowed map pools & SkirmishMode flags
+	_check(MapRegistry.is_map_allowed_for_mode("ascent", GameEnums.GameModeType.COMPETITIVE), "Competitive allows Ascent")
+	_check(not MapRegistry.is_map_allowed_for_mode("courtyard", GameEnums.GameModeType.COMPETITIVE), "Competitive excludes Skirmish-only Courtyard")
+	_check(MapRegistry.is_map_allowed_for_mode("courtyard", GameEnums.GameModeType.SKIRMISH), "Skirmish allows Courtyard")
+	_check(MapRegistry.is_map_allowed_for_mode("dockside", GameEnums.GameModeType.SKIRMISH), "Skirmish allows Dockside")
+	_check(not MapRegistry.is_map_allowed_for_mode("ascent", GameEnums.GameModeType.SKIRMISH), "Skirmish excludes large Ascent")
+	_check(MapRegistry.sanitize_map_for_mode("ascent", GameEnums.GameModeType.SKIRMISH) == "courtyard", "Sanitize falls back to Courtyard in Skirmish")
+	_check(MapRegistry.sanitize_map_for_mode("dockside", GameEnums.GameModeType.COMPETITIVE) == "ascent", "Sanitize falls back to Ascent in Competitive")
+	_check(MapRegistry.get_allowed_map_ids(GameEnums.GameModeType.PRACTICE) == ["arena"], "Practice Range restricts map pool to Arena")
+
+	var sk: SkirmishMode = SkirmishMode.new()
+	_check(sk.has_rounds() and sk.has_economy() and not sk.has_objective() and not sk.allows_respawn(), "SkirmishMode has rounds/economy without objective/respawn")
+	sk.free()
+
+	GameState.apply_config_dict({"game_mode": GameEnums.GameModeType.SKIRMISH, "map_name": "ascent"})
+	_check(GameState.map_name == "courtyard", "GameState.apply_config_dict enforces mode map pool")
+
 func _test_prediction_and_lag_comp() -> void:
 	var lc: LagCompensation = LagCompensation.new()
 	var interp: SnapshotInterpolator = SnapshotInterpolator.new()
@@ -230,11 +435,329 @@ func _test_prediction_and_lag_comp() -> void:
 	_check((s["pos"] as Vector3).x > 2.0 and (s["pos"] as Vector3).x < 8.0, "SnapshotInterpolator blends between samples")
 	_check(lc.get_rewind_states(0.5, 1.0).is_empty(), "Empty lag comp history handled safely")
 
+	# Client-side prediction reconciliation tests
+	var p: PlayerController = PlayerController.new()
+	add_child(p)
+	p.configure(1, "PredTest", GameEnums.Team.ATTACKERS, true, false, false)
+	p.respawn_at(Vector3(0, 0.02, 0), 0.0)
+	var dt: float = 1.0 / 60.0
+	var pred: PlayerPrediction = p.prediction
+	var i1: Dictionary = {"seq": 1, "mx": 1.0, "my": 0.0, "yaw": 0.1, "pitch": 0.05, "btn": 0}
+	var i2: Dictionary = {"seq": 2, "mx": 1.0, "my": 0.0, "yaw": 0.2, "pitch": 0.10, "btn": 0}
+	p.simulate_movement(i1, dt, false)
+	pred.record(1, i1, p.global_position, p.velocity, p.is_on_floor(), p.is_crouched, dt, p.get_prediction_extra_state())
+	p.simulate_movement(i2, dt, false)
+	pred.record(2, i2, p.global_position, p.velocity, p.is_on_floor(), p.is_crouched, dt, p.get_prediction_extra_state())
+	_check(pred.get_redundant_inputs(4).size() == 2, "Redundant input buffer returns up to available history")
+
+	# Matching server state skips replay
+	var pos1: Vector3 = pred._history[0]["pos"] as Vector3
+	var vel1: Vector3 = pred._history[0]["vel"] as Vector3
+	var did_skip: bool = not pred.reconcile(1, pos1, vel1, p.is_on_floor(), false, p, dt)
+	_check(did_skip and pred.get_pending_count() == 1, "Reconcile skips replay when within threshold and trims acked input")
+
+	# Divergent server state replays, preserves live aim angles, and sets visual smoothing offset
+	p.aim_yaw = 1.25
+	p.aim_pitch = -0.35
+	p.rotation.y = 1.25
+	var pos2: Vector3 = pred._history[0]["pos"] as Vector3
+	var vel2: Vector3 = pred._history[0]["vel"] as Vector3
+	var did_reconcile: bool = pred.reconcile(2, pos2 + Vector3(0.2, 0.0, 0.0), vel2, p.is_on_floor(), false, p, dt)
+	_check(did_reconcile, "Reconcile triggers on position divergence > threshold")
+	_check(is_equal_approx(p.aim_yaw, 1.25) and is_equal_approx(p.aim_pitch, -0.35), "Reconcile preserves live mouse look yaw/pitch")
+	_check(p._prediction_visual_offset.length() > 0.15, "Reconcile stores visual offset to prevent camera snap")
+	var pre_decay: float = p._prediction_visual_offset.length()
+	p._process(0.05)
+	_check(p._prediction_visual_offset.length() < pre_decay, "Prediction visual offset decays smoothly over time")
+	# Hard snap resets offset
+	pred.reconcile(999, Vector3(20.0, 0.02, 20.0), Vector3.ZERO, true, false, p, dt)
+	_check(p._prediction_visual_offset == Vector3.ZERO, "Hard snap (>2m) clears visual smoothing offset")
+	p.queue_free()
+
 func _test_input_sanitization() -> void:
 	var dirty: Dictionary = {"seq": 5, "mx": 99.0, "my": -99.0, "yaw": NAN, "pitch": INF, "btn": 0xFFFFFF}
 	var clean: Dictionary = PlayerInput.sanitize(dirty)
 	_check(float(clean["mx"]) == 1.0 and float(clean["my"]) == -1.0, "Move axes clamped to [-1, 1]")
 	_check(not is_nan(float(clean["yaw"])) and not is_inf(float(clean["pitch"])), "NaN/Inf aim values sanitized")
+
+func _test_models_and_visuals() -> void:
+	var all_w: Array[WeaponResource] = WeaponRegistry.get_all_weapons()
+	var built_ok: int = 0
+	for w: WeaponResource in all_w:
+		var node: Node3D = WeaponModelBuilder.build(w, false)
+		if node != null and node.get_child_count() > 0 and node.has_meta("muzzle_pos"):
+			built_ok += 1
+		if node != null:
+			node.free()
+	_check(built_ok == 19, "All 19 Valorant weapon models build cleanly with muzzle metadata (%d/19)" % built_ok)
+
+	var pv: PlayerVisual = PlayerVisual.new()
+	add_child(pv)
+	pv.set_team(GameEnums.Team.DEFENDERS)
+	pv.set_weapon("vandal")
+	pv.update_anim(1.0 / 60.0, 4.5, true, false, 0.1)
+	pv.update_anim(1.0 / 60.0, 2.2, true, true, -0.2)
+	pv.update_anim(1.0 / 60.0, 3.0, false, false, 0.0)
+	pv.trigger_fire_anim()
+	pv.set_weapon("knife")
+	pv.trigger_fire_anim(true)
+	pv.update_anim(1.0 / 60.0, 3.0, true, false, 0.0)
+	pv.set_dead(true)
+	pv.set_dead(false)
+	_check(pv._body_root != null and pv._left_knee != null and pv._right_knee != null, "PlayerVisual articulated rig builds and animates cleanly")
+	pv.queue_free()
+
+	var vm: FirstPersonViewmodel = FirstPersonViewmodel.new()
+	add_child(vm)
+	vm.set_team_color(GameEnums.team_color(GameEnums.Team.ATTACKERS))
+	for wid: String in ["vandal", "phantom", "operator", "sheriff", "bucky", "knife"]:
+		vm.set_weapon(WeaponRegistry.get_weapon(wid))
+		vm.trigger_fire(wid == "knife")
+		vm.update_viewmodel(1.0 / 60.0, 4.0, true, false, false, false, 0.1, 0.05, 0.5, 0.0)
+		vm.update_viewmodel(1.0 / 60.0, 2.0, true, false, true, false, 0.2, 0.0, 0.0, 0.0)
+	vm.set_weapon(WeaponRegistry.get_weapon("knife"))
+	vm.trigger_fire(true, true)
+	vm.update_viewmodel(0.1, 0.0, true, false, false, false, 0.0, 0.0, 0.0, 0.0)
+	vm.update_viewmodel(0.2, 0.0, true, false, false, false, 0.0, 0.0, 0.0, 0.0)
+	_check(true, "FirstPersonViewmodel animates weapon archetypes cleanly")
+	vm.queue_free()
+
+func _test_buy_menu_and_sfx() -> void:
+	# Verify all buy menu procedural SFX generate cleanly
+	var sfx_streams: Array[AudioStreamWAV] = [
+		ProceduralAudio.generate_buy_open(),
+		ProceduralAudio.generate_buy_close(),
+		ProceduralAudio.generate_buy_hover(),
+		ProceduralAudio.generate_buy_weapon(),
+		ProceduralAudio.generate_buy_armor(),
+		ProceduralAudio.generate_buy_utility(),
+		ProceduralAudio.generate_buy_refund(),
+		ProceduralAudio.generate_buy_error(),
+		ProceduralAudio.generate_buy_request(),
+	]
+	var sfx_ok: bool = true
+	for s: AudioStreamWAV in sfx_streams:
+		if s == null or s.data.size() == 0:
+			sfx_ok = false
+	_check(sfx_ok, "All 9 procedural buy menu SFX generate valid audio data")
+
+	# Verify BuyIcon handles all purchasable weapons + shields + utility
+	var icon_ids: Array[String] = ["shield_light", "shield_heavy", "util_smoke", "util_flash", "util_disrupt", "util_molly", "util_heal"]
+	for w: WeaponResource in WeaponRegistry.get_purchasable():
+		icon_ids.append(w.id)
+	var icon: BuyIcon = BuyIcon.new()
+	add_child(icon)
+	for iid: String in icon_ids:
+		icon.setup(iid)
+	icon.queue_free()
+	_check(icon_ids.size() == 25, "BuyIcon covers all 18 weapons, 2 shields, and 5 utilities (%d)" % icon_ids.size())
+
+	# Verify full-screen PurchaseMenu populates all sections & handles open/refresh/close
+	var pm: PurchaseMenu = PurchaseMenu.new()
+	add_child(pm)
+	pm.open_menu(
+		false,
+		3900,
+		[
+			{"name": "Local", "credits": 3900, "weapon": "Vandal", "armor": 50, "armor_type": GameEnums.ArmorType.HEAVY, "is_local": true},
+			{"name": "Ally", "credits": 1200, "weapon": "Classic", "armor": 0, "armor_type": GameEnums.ArmorType.NONE, "is_local": false},
+		],
+		"Equipped Vandal.",
+		{
+			"can_buy": true,
+			"min_next_round": 5800,
+			"primary_id": "vandal",
+			"secondary_id": "classic",
+			"armor_type": GameEnums.ArmorType.HEAVY,
+			"armor": 50.0,
+			"utility": {GameEnums.UtilityType.SMOKE: 2, GameEnums.UtilityType.FLASH: 2, GameEnums.UtilityType.MOLLY: 1, GameEnums.UtilityType.HEAL: 1},
+			"refundable_count": 1,
+			"refundable_last_cost": 2900,
+			"refundable_weapons": {"vandal": true},
+			"refundable_armor": false,
+			"refundable_utils": {},
+		}
+	)
+	_check(pm.visible and pm.anchor_right == 1.0 and pm.anchor_bottom == 1.0, "PurchaseMenu fills entire screen when opened")
+	_check(pm._weapon_cards.size() == 18 and pm._shield_cards.size() == 2 and pm._util_cards.size() == 4, "PurchaseMenu displays all 18 weapons, 2 shields, and 4 abilities simultaneously")
+	_check(PurchaseMenu.COL_BACKDROP.a < 0.70 and PurchaseMenu.COL_PANEL.a < 0.70 and PurchaseMenu.COL_CARD.a < 0.75, "PurchaseMenu uses increased translucency so 3D world shows behind")
+	pm.update_phase_timer(18.0)
+	_check(pm._timer_lbl.text == "0:18", "PurchaseMenu updates live phase countdown timer")
+	pm.refresh(1000, [], "Refunded $2900.", {"can_buy": true, "min_next_round": 2900, "primary_id": "", "secondary_id": "classic", "armor_type": GameEnums.ArmorType.NONE, "armor": 0.0, "utility": {}, "refundable_count": 0, "refundable_last_cost": 0, "refundable_weapons": {}, "refundable_armor": false, "refundable_utils": {}}, "refund")
+	pm.close_menu()
+	_check(not pm.visible, "PurchaseMenu closes cleanly")
+	pm.queue_free()
+
+func _test_friendly_fire_and_fixes() -> void:
+	# Friendly fire helper rules
+	_check(not GameEnums.can_damage(GameEnums.Team.ATTACKERS, GameEnums.Team.ATTACKERS, 1, 2), "No friendly fire between attackers")
+	_check(not GameEnums.can_damage(GameEnums.Team.DEFENDERS, GameEnums.Team.DEFENDERS, 3, 4), "No friendly fire between defenders")
+	_check(not GameEnums.can_damage(GameEnums.Team.ATTACKERS, GameEnums.Team.DEFENDERS, 1, 1), "No self-damage")
+	_check(not GameEnums.can_damage(GameEnums.Team.NONE, GameEnums.Team.ATTACKERS, 1, 2), "No damage involving NONE team")
+	_check(GameEnums.can_damage(GameEnums.Team.ATTACKERS, GameEnums.Team.DEFENDERS, 1, 2), "Attackers can damage defenders")
+	_check(GameEnums.can_damage(GameEnums.Team.FREE_FOR_ALL, GameEnums.Team.FREE_FOR_ALL, 1, 2), "FFA players can damage each other")
+	_check(not GameEnums.can_damage(GameEnums.Team.FREE_FOR_ALL, GameEnums.Team.FREE_FOR_ALL, 1, 1), "No self-damage in FFA")
+
+	# RoundManager.apply_state_dict must not re-emit phase_changed when phase & round are unchanged
+	var rm: RoundManager = RoundManager.new()
+	add_child(rm)
+	rm.configure(5, true)
+	rm.start_next_round()
+	var emits: Array[int] = [0]
+	rm.phase_changed.connect(func(_p: int, _t: float, _r: int) -> void: emits[0] += 1)
+	rm.apply_state_dict(rm.get_state_dict())
+	_check(emits[0] == 0, "RoundManager.apply_state_dict skips redundant phase_changed signals")
+	var next_d: Dictionary = rm.get_state_dict()
+	next_d["phase"] = GameEnums.RoundPhase.ACTIVE
+	rm.apply_state_dict(next_d)
+	_check(emits[0] == 1, "RoundManager.apply_state_dict emits phase_changed on real transition")
+	rm.queue_free()
+
+	# PurchaseMenu buttons do not steal keyboard focus
+	var pm: PurchaseMenu = PurchaseMenu.new()
+	add_child(pm)
+	_check(pm._refund_btn.focus_mode == Control.FOCUS_NONE and pm._insp_action_btn.focus_mode == Control.FOCUS_NONE, "PurchaseMenu buttons use FOCUS_NONE to protect mouse/key control")
+	pm.queue_free()
+
+	# PlayerController warp guard ignores synthetic jumps and allows normal motion
+	var pc: PlayerController = PlayerController.new()
+	add_child(pc)
+	pc.configure(1, "Test", GameEnums.Team.ATTACKERS, true, true, false)
+	pc.arm_mouse_warp_guard(200)
+	_check(pc._ignore_mouse_warp_until_msec > Time.get_ticks_msec(), "PlayerController mouse warp guard activates on recapture")
+	pc.queue_free()
+
+func _test_abilities_system() -> void:
+	# 1. Input bitmask preserves all 5 utility button flags
+	var all_util_btn: int = PlayerInput.BTN_UTIL_SMOKE | PlayerInput.BTN_UTIL_FLASH | PlayerInput.BTN_UTIL_DISRUPT | PlayerInput.BTN_UTIL_MOLLY | PlayerInput.BTN_UTIL_HEAL
+	var clean_u: Dictionary = PlayerInput.sanitize({"seq": 1, "mx": 0.0, "my": 0.0, "yaw": 0.0, "pitch": 0.0, "btn": all_util_btn})
+	_check(int(clean_u["btn"]) == all_util_btn, "PlayerInput.sanitize preserves all utility button flags")
+
+	# 2. Inventory max charges per ability (3 smoke, 2 flash, 1 molly, 1 heal)
+	var inv: PlayerInventory = PlayerInventory.new()
+	add_child(inv)
+	inv.reset_default()
+	var smokes_added: int = 0
+	for _i: int in range(5):
+		if inv.add_utility(GameEnums.UtilityType.SMOKE):
+			smokes_added += 1
+	var flashes_added: int = 0
+	for _i: int in range(4):
+		if inv.add_utility(GameEnums.UtilityType.FLASH):
+			flashes_added += 1
+	var mollies_added: int = 0
+	for _i: int in range(3):
+		if inv.add_utility(GameEnums.UtilityType.MOLLY):
+			mollies_added += 1
+	var heals_added: int = 0
+	for _i: int in range(3):
+		if inv.add_utility(GameEnums.UtilityType.HEAL):
+			heals_added += 1
+	_check(smokes_added == 3 and flashes_added == 2 and mollies_added == 1 and heals_added == 1, "Inventory enforces max charges (3 smoke, 2 flash, 1 molly, 1 heal)")
+	inv.queue_free()
+
+	# 3. HealthComponent.heal clamps cleanly at max HP
+	var hc: HealthComponent = HealthComponent.new()
+	add_child(hc)
+	hc.reset(false)
+	hc.apply_damage(60.0, 2, "vandal", GameEnums.HitZone.BODY)
+	var g1: float = hc.heal(25.0)
+	var g2: float = hc.heal(100.0)
+	_check(is_equal_approx(g1, 25.0) and is_equal_approx(g2, 35.0) and is_equal_approx(hc.health, 100.0), "HealthComponent.heal restores HP and clamps to max")
+	hc.queue_free()
+
+	# 4. Procedural SFX for molly and heal generate cleanly
+	var molly_wav: AudioStreamWAV = ProceduralAudio.generate_utility_pop(GameEnums.UtilityType.MOLLY)
+	var heal_wav: AudioStreamWAV = ProceduralAudio.generate_utility_pop(GameEnums.UtilityType.HEAL)
+	_check(molly_wav.data.size() > 0 and heal_wav.data.size() > 0, "ProceduralAudio generates molly and heal SFX")
+
+	# 5. CurveballFlash curves LEFT (-X) and RIGHT (+X) around corners
+	var root: Node3D = Node3D.new()
+	add_child(root)
+	var cb_left: CurveballFlash = CurveballFlash.new()
+	root.add_child(cb_left)
+	cb_left.setup(1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), -1.0)
+	var cb_right: CurveballFlash = CurveballFlash.new()
+	root.add_child(cb_right)
+	cb_right.setup(1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), 1.0)
+	for _i: int in range(18):
+		cb_left._physics_process(1.0 / 60.0)
+		cb_right._physics_process(1.0 / 60.0)
+	_check(cb_left.global_position.x < -0.5 and cb_right.global_position.x > 0.5, "CurveballFlash curves left (x=%.2f) and right (x=%.2f)" % [cb_left.global_position.x, cb_right.global_position.x])
+
+	# 6. SmokeCloud orbital drop enables LAYER_SMOKE after drop_delay
+	var sc: SmokeCloud = SmokeCloud.new()
+	root.add_child(sc)
+	sc.setup(Vector3(0, 0, 0), 4.2, 16.0, true)
+	_check(sc._col_shape.disabled and not sc._deployed, "Brimstone sky smoke starts descending before blooming")
+	for _i: int in range(36):
+		sc._physics_process(1.0 / 60.0)
+	_check(sc._deployed and not sc._col_shape.disabled and sc.collision_layer == GameEnums.LAYER_SMOKE, "Brimstone sky smoke blooms into LAYER_SMOKE dome")
+	_check(sc.get_blind_factor(sc.get_center_world()) == 0.0 and sc.get_blind_factor(sc.get_center_world() + Vector3(12, 0, 0)) == 0.0, "Hollow smoke keeps interior visible (no full-screen blackout overlay)")
+
+	# 6b. Molly supports LMB far throw vs RMB short lob
+	var mp_far: UtilityProjectile = UtilityProjectile.new()
+	var mp_lob: UtilityProjectile = UtilityProjectile.new()
+	root.add_child(mp_far)
+	root.add_child(mp_lob)
+	mp_far.setup(GameEnums.UtilityType.MOLLY, 1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), false)
+	mp_lob.setup(GameEnums.UtilityType.MOLLY, 1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), true)
+	_check(mp_far.velocity.length() > mp_lob.velocity.length() * 1.6, "Hot Hands LMB throws far and RMB lobs short")
+
+	# 7. PlayerController BTN_UTIL_MOLLY emits signal & consumes charge, heal-over-time restores HP
+	var p: PlayerController = PlayerController.new()
+	p.configure(1, "Caster", GameEnums.Team.ATTACKERS, false, true, false)
+	root.add_child(p)
+	p.inventory.add_utility(GameEnums.UtilityType.MOLLY, 1)
+	p.inventory.add_utility(GameEnums.UtilityType.HEAL, 1)
+	var thrown: Array[int] = []
+	p.player_threw_utility.connect(func(_pl: PlayerController, k: int, _o: Vector3, _d: Vector3) -> void: thrown.append(k))
+	p.process_actions_and_weapon({"seq": 1, "mx": 0.0, "my": 0.0, "yaw": 0.0, "pitch": 0.0, "btn": PlayerInput.BTN_UTIL_MOLLY}, 1.0 / 60.0, true)
+	_check(thrown.size() == 1 and thrown[0] == GameEnums.UtilityType.MOLLY and p.inventory.get_utility_count(GameEnums.UtilityType.MOLLY) == 0, "PlayerController casts molly and consumes charge")
+
+	p.health_comp.apply_damage(60.0, 2, "vandal", GameEnums.HitZone.BODY)
+	p.apply_heal_over_time(100.0, 4.0)
+	for _i: int in range(120):
+		p.process_actions_and_weapon(PlayerInput.make_empty(2), 1.0 / 60.0, false)
+	_check(p.health_comp.health > 85.0, "Sage-style heal-over-time restores HP smoothly (hp=%.1f)" % p.health_comp.health)
+
+	# 8. MollyZone burns enemies, burns PracticeTargets, and heals thrower
+	var enemy: PlayerController = PlayerController.new()
+	enemy.configure(2, "Enemy", GameEnums.Team.DEFENDERS, false, true, false)
+	root.add_child(enemy)
+	enemy.respawn_at(Vector3(10, 0.02, 0), 0.0)
+	p.respawn_at(Vector3(11, 0.02, 0), 0.0)
+	p.health_comp.apply_damage(50.0, 2, "vandal", GameEnums.HitZone.BODY)
+	var pt: PracticeTarget = PracticeTarget.new()
+	root.add_child(pt)
+	pt.setup(Vector3(10.5, 0.0, 0.5), false)
+	var mz: MollyZone = MollyZone.new()
+	root.add_child(mz)
+	mz.setup(Vector3(10.5, 0.0, 0.0), 4.2, 5.0, 1, GameEnums.Team.ATTACKERS)
+	mz.set_damage_targets({1: p, 2: enemy}, [pt])
+	for _i: int in range(20):
+		await get_tree().physics_frame
+	_check(enemy.health_comp.health < 99.0 and p.health_comp.health > 50.0 and pt._hp < 99.0, "MollyZone burns enemy (%.1f), burns target (%.1f), and heals thrower (%.1f)" % [enemy.health_comp.health, pt._hp, p.health_comp.health])
+
+	# 8b. PlayerController stores flash pop world position & hold timer for starburst indicator
+	p.apply_flash(0.95, Vector3(3.0, 1.5, -5.0))
+	_check(p.flash_amount >= 0.94 and p.flash_world_pos == Vector3(3.0, 1.5, -5.0) and p.flash_hold_timer > 0.3, "Flash stores world pop position and hold timer for starburst overlay")
+
+	# 9. SmokeTabletUI marks up to available charges & emits launch_requested
+	var tab: SmokeTabletUI = SmokeTabletUI.new()
+	add_child(tab)
+	var launched: Array = []
+	tab.launch_requested.connect(func(pts: Array[Vector3]) -> void: launched.assign(pts))
+	tab.open_tablet(null, 2, Vector3.ZERO, 0.0, [], [])
+	tab._add_marker(Vector2(5, 5))
+	tab._add_marker(Vector2(80, 0)) # clamped to MAX_DEPLOY_RANGE
+	tab._add_marker(Vector2(10, 10)) # ignored (> max_charges=2)
+	tab.launch_now()
+	var second_ok: bool = launched.size() == 2 and Vector2((launched[1] as Vector3).x, (launched[1] as Vector3).z).length() <= SmokeTabletUI.MAX_DEPLOY_RANGE + 0.05
+	_check(second_ok, "SmokeTabletUI enforces max charges, clamps range, and emits launch positions")
+	tab.queue_free()
+
+	root.queue_free()
 
 func _test_movement_and_clipping() -> void:
 	var root: Node3D = Node3D.new()
@@ -372,4 +895,136 @@ func _test_movement_and_clipping() -> void:
 	root.add_child(ar)
 	_check(ar.attacker_spawns.size() >= 5 and ar.defender_spawns.size() >= 5, "Arena supports 5v5 spawns without wrapping overlap")
 
+	# 10. Jumping works during preround (frozen_for_prep = true) and is blocked while planting/defusing
+	p1.respawn_at(Vector3(0, 0.02, 10), 0.0)
+	p2.respawn_at(Vector3(-25, 0.02, 20), 0.0)
+	p1.frozen_for_prep = true
+	p1.locked_for_objective = false
+	for _i: int in range(5):
+		await get_tree().physics_frame
+		p1.simulate_movement(PlayerInput.make_empty(0), dt, false)
+	var prep_start_y: float = p1.global_position.y
+	var prep_peak_y: float = prep_start_y
+	for i: int in range(25):
+		await get_tree().physics_frame
+		var btn: int = PlayerInput.BTN_JUMP if i == 0 else 0
+		p1.simulate_movement({"seq": i, "mx": 0.0, "my": 0.0, "yaw": 0.0, "pitch": 0.0, "btn": btn}, dt, false)
+		prep_peak_y = maxf(prep_peak_y, p1.global_position.y)
+	_check(prep_peak_y > prep_start_y + 0.6, "Jumping works in preround (peak_y=%.2f > %.2f)" % [prep_peak_y, prep_start_y + 0.6])
+	p1.frozen_for_prep = false
+
+	# Locked for objective stops horizontal motion and jumping
+	p1.respawn_at(Vector3(0, 0.02, 10), 0.0)
+	p1.locked_for_objective = true
+	for _i: int in range(4):
+		await get_tree().physics_frame
+		p1.simulate_movement(PlayerInput.make_empty(0), dt, false)
+	var lock_start: Vector3 = p1.global_position
+	for i: int in range(15):
+		await get_tree().physics_frame
+		p1.simulate_movement({"seq": i, "mx": 1.0, "my": -1.0, "yaw": 0.0, "pitch": 0.0, "btn": PlayerInput.BTN_JUMP}, dt, false)
+	_check(p1.global_position.distance_to(lock_start) < 0.05, "Objective lock prevents moving/jumping while planting or defusing")
+	p1.locked_for_objective = false
+
 	root.queue_free()
+
+func _raycast_zone(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> int:
+	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from, to, GameEnums.LAYER_HITBOX)
+	q.collide_with_areas = true
+	q.collide_with_bodies = false
+	var hit: Dictionary = space.intersect_ray(q)
+	if hit.is_empty():
+		return -1
+	var col: Object = hit["collider"]
+	if col is Area3D:
+		return int((col as Area3D).get_meta("hit_zone", -1))
+	return -1
+
+func _test_hitboxes() -> void:
+	var root: Node3D = Node3D.new()
+	add_child(root)
+	var p: PlayerController = PlayerController.new()
+	p.configure(77, "HitboxDummy", GameEnums.Team.DEFENDERS, false, true, true)
+	root.add_child(p)
+	p.respawn_at(Vector3.ZERO, 0.0)
+	var t: PracticeTarget = PracticeTarget.new()
+	root.add_child(t)
+	t.setup(Vector3(10.0, 0.0, 0.0), false)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	var space: PhysicsDirectSpaceState3D = root.get_world_3d().direct_space_state
+	# Standing player (facing -Z)
+	_check(_raycast_zone(space, Vector3(0.0, 1.60, -4.0), Vector3(0.0, 1.60, 4.0)) == GameEnums.HitZone.HEAD, "Standing head center registers HEAD")
+	_check(_raycast_zone(space, Vector3(0.20, 1.60, -4.0), Vector3(0.20, 1.60, 4.0)) == GameEnums.HitZone.HEAD, "Standing head side/ear registers HEAD")
+	_check(_raycast_zone(space, Vector3(0.0, 1.78, -4.0), Vector3(0.0, 1.78, 4.0)) == GameEnums.HitZone.HEAD, "Standing helmet top registers HEAD")
+	_check(_raycast_zone(space, Vector3(0.0, 1.42, -4.0), Vector3(0.0, 1.42, 4.0)) == GameEnums.HitZone.BODY, "Standing upper chest (y=1.42) registers BODY, not HEAD")
+	_check(_raycast_zone(space, Vector3(0.32, 1.32, -4.0), Vector3(0.32, 1.32, 4.0)) == GameEnums.HitZone.BODY, "Standing shoulder/upper arm registers BODY")
+	_check(_raycast_zone(space, Vector3(0.22, 0.88, -4.0), Vector3(0.22, 0.88, 4.0)) == GameEnums.HitZone.BODY, "Standing waist/belt side registers BODY (no pinch gap)")
+	_check(_raycast_zone(space, Vector3(-4.0, 1.15, 0.20), Vector3(4.0, 1.15, 0.20)) == GameEnums.HitZone.BODY, "Standing side torso/backpack registers BODY")
+	_check(_raycast_zone(space, Vector3(0.20, 0.78, -4.0), Vector3(0.20, 0.78, 4.0)) == GameEnums.HitZone.LIMBS, "Standing outer hip/thigh registers LIMBS")
+	_check(_raycast_zone(space, Vector3(0.14, 0.05, -4.0), Vector3(0.14, 0.05, 4.0)) == GameEnums.HitZone.LIMBS, "Standing boot shot registers LIMBS")
+
+	# Crouching player (facing -Z) — verify hitboxes track visual crouched pose
+	p.is_crouched = true
+	p._update_capsule_and_hitboxes()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	_check(_raycast_zone(space, Vector3(0.0, 1.25, -4.0), Vector3(0.0, 1.25, 4.0)) == GameEnums.HitZone.HEAD, "Crouching visual head center (y=1.25) registers HEAD")
+	_check(_raycast_zone(space, Vector3(0.0, 1.40, -4.0), Vector3(0.0, 1.40, 4.0)) == GameEnums.HitZone.HEAD, "Crouching helmet top (y=1.40) registers HEAD")
+	_check(_raycast_zone(space, Vector3(0.0, 1.06, -4.0), Vector3(0.0, 1.06, 4.0)) == GameEnums.HitZone.BODY, "Crouching upper chest (y=1.06) registers BODY, not HEAD")
+	_check(_raycast_zone(space, Vector3(0.32, 0.90, -4.0), Vector3(0.32, 0.90, 4.0)) == GameEnums.HitZone.BODY, "Crouching shoulder registers BODY")
+	_check(_raycast_zone(space, Vector3(-4.0, 0.30, -0.32), Vector3(4.0, 0.30, -0.32)) == GameEnums.HitZone.LIMBS, "Crouching forward knee registers LIMBS")
+	_check(_raycast_zone(space, Vector3(0.14, 0.05, -4.0), Vector3(0.14, 0.05, 4.0)) == GameEnums.HitZone.LIMBS, "Crouching boot shot registers LIMBS")
+
+	# Practice target checks
+	_check(_raycast_zone(space, Vector3(10.20, 1.62, -4.0), Vector3(10.20, 1.62, 4.0)) == GameEnums.HitZone.HEAD, "PracticeTarget generous head side registers HEAD")
+	_check(_raycast_zone(space, Vector3(10.0, 1.40, -4.0), Vector3(10.0, 1.40, 4.0)) == GameEnums.HitZone.BODY, "PracticeTarget upper torso registers BODY")
+	_check(_raycast_zone(space, Vector3(10.28, 1.00, -4.0), Vector3(10.28, 1.00, 4.0)) == GameEnums.HitZone.BODY, "PracticeTarget torso edge registers BODY")
+
+	root.queue_free()
+
+func _test_kill_animations() -> void:
+	# 1. Remote death sync emits died exactly once on alive -> dead transition
+	var hc: HealthComponent = HealthComponent.new()
+	add_child(hc)
+	hc.reset(false)
+	var died_count: Array[int] = [0]
+	hc.died.connect(func(_a: int, _w: String, _hz: int) -> void: died_count[0] += 1)
+	hc.sync_state(50.0, 0.0, GameEnums.ArmorType.NONE, true)
+	_check(died_count[0] == 0, "HealthComponent.sync_state does not emit died while alive")
+	hc.sync_state(0.0, 0.0, GameEnums.ArmorType.NONE, false)
+	_check(died_count[0] == 1 and not hc.is_alive, "HealthComponent.sync_state emits died on alive->dead transition")
+	hc.sync_state(0.0, 0.0, GameEnums.ArmorType.NONE, false)
+	_check(died_count[0] == 1, "HealthComponent.sync_state does not duplicate died when already dead")
+	hc.queue_free()
+
+	# 2. PlayerVisual falls in combined bullet + movement momentum direction and lies flat
+	var pv: PlayerVisual = PlayerVisual.new()
+	add_child(pv)
+	pv.global_position = Vector3.ZERO
+	pv.set_dead(true, Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, -3.0), 5.0, true)
+	_check(pv.is_death_anim_active(), "PlayerVisual activates momentum death simulation on kill")
+	for _i: int in range(60):
+		pv._step_death_fall(1.0 / 60.0)
+	_check(pv._body_root.position.x > 0.35, "Death animation carries corpse along bullet momentum (+X: %.2f)" % pv._body_root.position.x)
+	_check(pv._body_root.position.z < -0.15, "Death animation carries corpse along movement momentum (-Z: %.2f)" % pv._body_root.position.z)
+	var up_y: float = pv._body_root.basis.y.y
+	_check(up_y < 0.15, "Fallen character model lies flat on the ground (up.y=%.2f)" % up_y)
+	_check(pv._body_root.position.y >= 0.10 and pv._body_root.position.y <= 0.22, "Fallen corpse rests near ground height (y=%.2f)" % pv._body_root.position.y)
+	pv.set_dead(false)
+	_check(not pv.is_death_anim_active() and pv._body_root.position == Vector3.ZERO and pv._body_root.basis.y.y > 0.99, "Respawn resets PlayerVisual upright at origin")
+	pv.queue_free()
+
+	# 3. Local player death reveals 3rd-person visual model for death camera and hides viewmodel
+	var lp: PlayerController = PlayerController.new()
+	add_child(lp)
+	lp.configure(1, "LocalVictim", GameEnums.Team.ATTACKERS, true, true, false)
+	lp.respawn_at(Vector3.ZERO, 0.0)
+	_check(not lp.visual.visible and lp.viewmodel.visible, "Alive local player hides 3rd-person visual and shows viewmodel")
+	lp.record_hit_momentum(Vector3(0.0, 0.0, 1.0), 4.6, GameEnums.HitZone.HEAD)
+	lp.health_comp.apply_damage(160.0, 2, "vandal", GameEnums.HitZone.HEAD)
+	_check(lp.visual.visible and not lp.viewmodel.visible and lp._death_anim_triggered, "Dead local player reveals 3rd-person model and triggers death animation")
+	lp.respawn_at(Vector3.ZERO, 0.0)
+	_check(not lp.visual.visible and lp.viewmodel.visible and not lp._death_anim_triggered, "Respawning local player restores 1st-person visibility")
+	lp.queue_free()

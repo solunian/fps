@@ -173,7 +173,7 @@ func _find_visible_enemy(all_players: Dictionary, space_state: PhysicsDirectSpac
 		var other: PlayerController = all_players[pid_var] as PlayerController
 		if other == null or other == player or not other.health_comp.is_alive:
 			continue
-		if player.team != GameEnums.Team.FREE_FOR_ALL and other.team == player.team:
+		if not GameEnums.can_damage(player.team, other.team, player.peer_id, other.peer_id):
 			continue
 		var target_pos: Vector3 = other.get_eye_position()
 		var d: float = eye.distance_to(target_pos)

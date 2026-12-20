@@ -30,6 +30,7 @@ func _on_players_updated() -> void:
 		NetworkManager.send_chat("Welcome to loopback test!")
 		NetworkManager.host_start_match()
 		_match_started = true
+		_elapsed = 0.0
 
 func _process(delta: float) -> void:
 	_elapsed += delta

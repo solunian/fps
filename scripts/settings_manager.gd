@@ -1,13 +1,17 @@
 extends Node
 
 signal settings_changed
+signal graphics_quality_changed(quality: int)
 
 const SETTINGS_PATH: String = "user://settings.cfg"
+
+const LOCKED_HORIZONTAL_FOV: float = 103.0
+const REFERENCE_ASPECT_RATIO: float = 16.0 / 9.0
 
 # Controls & Camera
 var mouse_sensitivity: float = 0.0022
 var ads_sensitivity_multiplier: float = 0.65
-var fov: float = 90.0
+var fov: float = LOCKED_HORIZONTAL_FOV
 var player_name: String = "Player"
 
 # Valorant-style Crosshair & Error Settings
@@ -32,7 +36,7 @@ var sfx_volume: float = 0.85
 
 # Video
 var resolution: Vector2i = Vector2i(1280, 720)
-var fullscreen: bool = false
+var fullscreen: bool = true
 var vsync: bool = true
 var max_fps: int = 120
 var graphics_quality: int = 1 # 0=Low, 1=Medium, 2=High
@@ -40,10 +44,11 @@ var graphics_quality: int = 1 # 0=Low, 1=Medium, 2=High
 # Network / Diagnostics
 var show_net_stats: bool = false
 
-# Keybinds (action_name -> physical_keycode)
+# Keybinds (action_name -> encoded binding: int physical_keycode (legacy), "key:<code>", "mouse:<btn>", or "none")
 var keybinds: Dictionary = {}
 
 const REBINDABLE_ACTIONS: Array[String] = [
+	# Movement
 	"move_forward",
 	"move_back",
 	"move_left",
@@ -51,33 +56,204 @@ const REBINDABLE_ACTIONS: Array[String] = [
 	"jump",
 	"walk",
 	"crouch",
+	# Combat
+	"fire",
+	"alt_fire",
 	"reload",
 	"interact",
 	"drop_weapon",
-	"buy_menu",
-	"scoreboard",
+	# Weapons
 	"slot_primary",
 	"slot_secondary",
 	"slot_melee",
+	"slot_objective",
+	"next_weapon",
+	"prev_weapon",
+	# Abilities
+	"utility_smoke",
+	"utility_flash",
+	"utility_molly",
+	"utility_heal",
+	# Communication & UI
+	"ping",
+	"buy_menu",
+	"scoreboard",
 	"toggle_netstats",
 ]
 
+const KEYBIND_CATEGORIES: Array[Dictionary] = [
+	{
+		"title": "Movement",
+		"actions": ["move_forward", "move_back", "move_left", "move_right", "jump", "walk", "crouch"],
+	},
+	{
+		"title": "Combat",
+		"actions": ["fire", "alt_fire", "reload", "interact", "drop_weapon"],
+	},
+	{
+		"title": "Weapons",
+		"actions": ["slot_primary", "slot_secondary", "slot_melee", "slot_objective", "next_weapon", "prev_weapon"],
+	},
+	{
+		"title": "Abilities",
+		"actions": ["utility_smoke", "utility_flash", "utility_molly", "utility_heal"],
+	},
+	{
+		"title": "Communication & Interface",
+		"actions": ["ping", "buy_menu", "scoreboard", "toggle_netstats"],
+	},
+]
+
+const ACTION_DISPLAY_NAMES: Dictionary = {
+	"move_forward": "Move Forward",
+	"move_back": "Move Backward",
+	"move_left": "Move Left",
+	"move_right": "Move Right",
+	"jump": "Jump",
+	"walk": "Walk (Slow)",
+	"crouch": "Crouch",
+	"fire": "Fire / Primary Use",
+	"alt_fire": "Alt Fire / ADS",
+	"reload": "Reload",
+	"interact": "Interact / Pickup / Plant",
+	"drop_weapon": "Drop Weapon",
+	"slot_primary": "Primary Weapon",
+	"slot_secondary": "Sidearm",
+	"slot_melee": "Melee Knife",
+	"slot_objective": "Equip Spike / Bomb",
+	"next_weapon": "Next Weapon",
+	"prev_weapon": "Previous Weapon",
+	"utility_smoke": "Ability 1 — Sky Smoke",
+	"utility_flash": "Ability 2 — Curveball Flash",
+	"utility_molly": "Ability 3 — Hot Hands",
+	"utility_heal": "Ultimate — Healing Orb",
+	"ping": "Tactical Ping",
+	"buy_menu": "Buy Menu",
+	"scoreboard": "Scoreboard",
+	"toggle_netstats": "Toggle Net Stats",
+}
+
 var _default_keybinds: Dictionary = {}
+var _last_shadow_atlas_size: int = -1
+var _last_graphics_quality: int = -1
+var _fullscreen_guard_queued: bool = false
 
 func _ready() -> void:
 	_capture_default_keybinds()
 	load_settings()
-	apply_all()
+	apply_all(_is_desktop_display())
+	if _is_desktop_display():
+		var win: Window = get_window()
+		if win != null and not win.focus_entered.is_connected(_queue_fullscreen_guard):
+			win.focus_entered.connect(_queue_fullscreen_guard)
+
+func _is_desktop_display() -> bool:
+	return DisplayServer.get_name() != "headless" and not OS.has_feature("web")
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
+		_queue_fullscreen_guard()
+
+func _queue_fullscreen_guard() -> void:
+	if not _is_desktop_display() or not fullscreen or _fullscreen_guard_queued:
+		return
+	_fullscreen_guard_queued = true
+	call_deferred("_ensure_fullscreen_if_enabled")
+
+func _ensure_fullscreen_if_enabled() -> void:
+	_fullscreen_guard_queued = false
+	if not _is_desktop_display() or not fullscreen:
+		return
+	var mode: DisplayServer.WindowMode = DisplayServer.window_get_mode()
+	if mode == DisplayServer.WINDOW_MODE_MINIMIZED:
+		return
+	if mode != DisplayServer.WINDOW_MODE_FULLSCREEN:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+static func encode_input_event(ev: InputEvent) -> String:
+	if ev is InputEventKey:
+		var kev: InputEventKey = ev as InputEventKey
+		var code: int = kev.physical_keycode if kev.physical_keycode != 0 else kev.keycode
+		if code > 0:
+			return "key:%d" % code
+	elif ev is InputEventMouseButton:
+		var mb: InputEventMouseButton = ev as InputEventMouseButton
+		if mb.button_index > 0:
+			return "mouse:%d" % int(mb.button_index)
+	return "none"
+
+static func normalize_binding(raw: Variant) -> String:
+	if raw is String:
+		var s: String = (raw as String).strip_edges()
+		if s.begins_with("key:") or s.begins_with("mouse:") or s == "none":
+			return s
+		if s.is_valid_int():
+			var n: int = s.to_int()
+			return ("key:%d" % n) if n > 0 else "none"
+		return "none"
+	if raw is int:
+		var code: int = int(raw)
+		return ("key:%d" % code) if code > 0 else "none"
+	return "none"
+
+static func decode_input_event(binding: Variant) -> InputEvent:
+	var enc: String = normalize_binding(binding)
+	if enc.begins_with("key:"):
+		var code: int = enc.substr(4).to_int()
+		if code <= 0:
+			return null
+		var kev: InputEventKey = InputEventKey.new()
+		kev.physical_keycode = code as Key
+		return kev
+	if enc.begins_with("mouse:"):
+		var btn_idx: int = enc.substr(6).to_int()
+		if btn_idx <= 0:
+			return null
+		var mb: InputEventMouseButton = InputEventMouseButton.new()
+		mb.button_index = btn_idx as MouseButton
+		return mb
+	return null
+
+static func format_binding_label(binding: Variant) -> String:
+	var enc: String = normalize_binding(binding)
+	if enc.begins_with("key:"):
+		var code: int = enc.substr(4).to_int()
+		if code <= 0:
+			return "Unbound"
+		return OS.get_keycode_string(code as Key)
+	if enc.begins_with("mouse:"):
+		var btn_idx: int = enc.substr(6).to_int()
+		match btn_idx:
+			MOUSE_BUTTON_LEFT:
+				return "LMB"
+			MOUSE_BUTTON_RIGHT:
+				return "RMB"
+			MOUSE_BUTTON_MIDDLE:
+				return "MMB"
+			MOUSE_BUTTON_WHEEL_UP:
+				return "Wheel Up"
+			MOUSE_BUTTON_WHEEL_DOWN:
+				return "Wheel Down"
+			MOUSE_BUTTON_WHEEL_LEFT:
+				return "Wheel Left"
+			MOUSE_BUTTON_WHEEL_RIGHT:
+				return "Wheel Right"
+			MOUSE_BUTTON_XBUTTON1:
+				return "Mouse 4"
+			MOUSE_BUTTON_XBUTTON2:
+				return "Mouse 5"
+			_:
+				return "Mouse %d" % btn_idx
+	return "Unbound"
 
 func _capture_default_keybinds() -> void:
 	for action: String in REBINDABLE_ACTIONS:
 		if InputMap.has_action(action):
 			var events: Array[InputEvent] = InputMap.action_get_events(action)
 			for ev: InputEvent in events:
-				if ev is InputEventKey:
-					var kev: InputEventKey = ev as InputEventKey
-					var code: int = kev.physical_keycode if kev.physical_keycode != 0 else kev.keycode
-					_default_keybinds[action] = code
+				var enc: String = encode_input_event(ev)
+				if enc != "none":
+					_default_keybinds[action] = enc
 					break
 
 func load_settings(path: String = SETTINGS_PATH) -> void:
@@ -86,9 +262,9 @@ func load_settings(path: String = SETTINGS_PATH) -> void:
 	if err != OK:
 		return
 
-	mouse_sensitivity = float(cfg.get_value("controls", "mouse_sensitivity", mouse_sensitivity))
-	ads_sensitivity_multiplier = float(cfg.get_value("controls", "ads_sensitivity_multiplier", ads_sensitivity_multiplier))
-	fov = float(cfg.get_value("controls", "fov", fov))
+	mouse_sensitivity = clampf(float(cfg.get_value("controls", "mouse_sensitivity", mouse_sensitivity)), 0.0001, 0.02)
+	ads_sensitivity_multiplier = clampf(float(cfg.get_value("controls", "ads_sensitivity_multiplier", ads_sensitivity_multiplier)), 0.1, 2.0)
+	fov = LOCKED_HORIZONTAL_FOV
 	player_name = str(cfg.get_value("profile", "player_name", player_name))
 
 	var ch_col: Variant = cfg.get_value("crosshair", "color", crosshair_color)
@@ -124,14 +300,17 @@ func load_settings(path: String = SETTINGS_PATH) -> void:
 	keybinds.clear()
 	if cfg.has_section("keybinds"):
 		for action: String in cfg.get_section_keys("keybinds"):
-			keybinds[action] = int(cfg.get_value("keybinds", action, 0))
+			var raw_val: Variant = cfg.get_value("keybinds", action, "none")
+			var norm: String = normalize_binding(raw_val)
+			if norm != "none":
+				keybinds[action] = norm
 
 func save_settings(path: String = SETTINGS_PATH) -> Error:
 	var cfg: ConfigFile = ConfigFile.new()
 	cfg.set_value("profile", "player_name", player_name)
 	cfg.set_value("controls", "mouse_sensitivity", mouse_sensitivity)
 	cfg.set_value("controls", "ads_sensitivity_multiplier", ads_sensitivity_multiplier)
-	cfg.set_value("controls", "fov", fov)
+	cfg.set_value("controls", "fov", LOCKED_HORIZONTAL_FOV)
 
 	cfg.set_value("crosshair", "color", crosshair_color)
 	cfg.set_value("crosshair", "inner_opacity", crosshair_inner_opacity)
@@ -165,11 +344,17 @@ func save_settings(path: String = SETTINGS_PATH) -> Error:
 
 	return cfg.save(path)
 
-func apply_all() -> void:
+func apply_all(apply_window_mode: bool = false) -> void:
 	apply_audio()
-	apply_video()
+	apply_video(apply_window_mode)
 	apply_keybinds()
 	settings_changed.emit()
+
+func is_window_fullscreen() -> bool:
+	if DisplayServer.get_name() == "headless":
+		return fullscreen
+	var mode: DisplayServer.WindowMode = DisplayServer.window_get_mode()
+	return mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
 
 func apply_audio() -> void:
 	var master_idx: int = AudioServer.get_bus_index("Master")
@@ -186,35 +371,86 @@ func apply_audio() -> void:
 		AudioServer.set_bus_volume_db(sfx_idx, linear_to_db(max(0.0001, sfx_volume)))
 		AudioServer.set_bus_mute(sfx_idx, sfx_volume <= 0.001)
 
-func apply_video() -> void:
+func apply_video(apply_window_mode: bool = false) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	Engine.max_fps = max_fps
-	DisplayServer.window_set_vsync_mode(
-		DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED
-	)
-	if fullscreen:
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
-	else:
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-		DisplayServer.window_set_size(resolution)
+	var target_vsync: DisplayServer.VSyncMode = DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED
+	if DisplayServer.window_get_vsync_mode() != target_vsync:
+		DisplayServer.window_set_vsync_mode(target_vsync)
+
+	if apply_window_mode:
+		if fullscreen:
+			if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_FULLSCREEN:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		else:
+			if is_window_fullscreen():
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+			if not OS.has_feature("web"):
+				if DisplayServer.window_get_flag(DisplayServer.WINDOW_FLAG_BORDERLESS):
+					DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
+				if DisplayServer.window_get_size() != resolution:
+					DisplayServer.window_set_size(resolution)
+
+	apply_graphics_quality()
+
+func apply_graphics_quality() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var q: int = clampi(graphics_quality, 0, 2)
+	var atlas_size: int = 512 if q == 0 else (2048 if q == 1 else 4096)
+	if atlas_size != _last_shadow_atlas_size:
+		_last_shadow_atlas_size = atlas_size
+		RenderingServer.directional_shadow_atlas_set_size(atlas_size, true)
+	var vp: Viewport = get_viewport()
+	match q:
+		0:
+			RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_HARD)
+			if vp != null:
+				vp.msaa_3d = Viewport.MSAA_DISABLED
+		1:
+			RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+			if vp != null:
+				vp.msaa_3d = Viewport.MSAA_DISABLED
+		_:
+			RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
+			if vp != null:
+				vp.msaa_3d = Viewport.MSAA_2X
+	if q != _last_graphics_quality:
+		_last_graphics_quality = q
+		graphics_quality_changed.emit(q)
 
 func apply_keybinds() -> void:
 	for action: String in REBINDABLE_ACTIONS:
 		if not InputMap.has_action(action):
 			continue
-		var desired_code: int = int(keybinds.get(action, _default_keybinds.get(action, 0)))
-		if desired_code <= 0:
+		var desired: Variant = keybinds.get(action, _default_keybinds.get(action, "none"))
+		var enc: String = normalize_binding(desired)
+		if enc == "none":
+			continue
+		var ev: InputEvent = decode_input_event(enc)
+		if ev == null:
 			continue
 		InputMap.action_erase_events(action)
-		var kev: InputEventKey = InputEventKey.new()
-		kev.physical_keycode = desired_code as Key
-		InputMap.action_add_event(action, kev)
+		InputMap.action_add_event(action, ev)
 
 func set_keybind(action: String, physical_keycode: int) -> void:
+	set_keybind_encoded(action, "key:%d" % physical_keycode if physical_keycode > 0 else "none")
+
+func set_keybind_mouse(action: String, button_index: int) -> void:
+	set_keybind_encoded(action, "mouse:%d" % button_index if button_index > 0 else "none")
+
+func set_keybind_event(action: String, ev: InputEvent) -> void:
+	set_keybind_encoded(action, encode_input_event(ev))
+
+func set_keybind_encoded(action: String, encoded: String) -> void:
 	if not InputMap.has_action(action):
 		return
-	keybinds[action] = physical_keycode
+	var norm: String = normalize_binding(encoded)
+	if norm == "none":
+		keybinds.erase(action)
+	else:
+		keybinds[action] = norm
 	apply_keybinds()
 	settings_changed.emit()
 
@@ -223,8 +459,13 @@ func reset_keybinds() -> void:
 	apply_keybinds()
 	settings_changed.emit()
 
+func get_action_display_name(action: String) -> String:
+	if ACTION_DISPLAY_NAMES.has(action):
+		return str(ACTION_DISPLAY_NAMES[action])
+	return action.replace("_", " ").capitalize()
+
+func get_keybind_encoded(action: String) -> String:
+	return normalize_binding(keybinds.get(action, _default_keybinds.get(action, "none")))
+
 func get_keybind_label(action: String) -> String:
-	var code: int = int(keybinds.get(action, _default_keybinds.get(action, 0)))
-	if code <= 0:
-		return "Unbound"
-	return OS.get_keycode_string(code as Key)
+	return format_binding_label(keybinds.get(action, _default_keybinds.get(action, "none")))

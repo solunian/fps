@@ -38,6 +38,9 @@ extends Resource
 @export var burst_count: int = 1
 @export var burst_interval: float = 0.065
 @export var alt_burst_count: int = 0 # e.g. Classic right-click 3-round burst
+@export var alt_melee_damage: float = 0.0 # e.g. Knife right-click heavy stab
+@export var alt_melee_backstab_damage: float = 0.0 # e.g. Knife right-click behind-enemy insta-kill
+@export var alt_melee_cooldown: float = 0.0 # Slower recovery time for melee right-click
 @export var ads_burst_count: int = 0 # e.g. Bulldog/Stinger ADS burst
 @export var ads_burst_interval: float = 0.065
 @export var magazine_size: int = 12
@@ -97,7 +100,28 @@ func get_recoil_kick(shot_index: int) -> Vector2:
 	var p: Vector2 = recoil_pattern[idx]
 	return Vector2(p.x * recoil_vertical_scale, p.y * recoil_horizontal_scale)
 
-func compute_damage(distance: float, hit_zone: int) -> float:
+static func is_backstab(attacker_pos: Vector3, attacker_dir: Vector3, victim_pos: Vector3, victim_yaw: float) -> bool:
+	var victim_fwd: Vector3 = -Basis(Vector3.UP, victim_yaw).z
+	victim_fwd.y = 0.0
+	if victim_fwd.length_squared() < 0.0001:
+		return false
+	victim_fwd = victim_fwd.normalized()
+
+	var to_victim: Vector3 = victim_pos - attacker_pos
+	to_victim.y = 0.0
+	var ref_dir: Vector3 = to_victim
+	if ref_dir.length_squared() < 0.0001:
+		ref_dir = Vector3(attacker_dir.x, 0.0, attacker_dir.z)
+	if ref_dir.length_squared() < 0.0001:
+		return false
+	ref_dir = ref_dir.normalized()
+	return ref_dir.dot(victim_fwd) > 0.35
+
+func compute_damage(distance: float, hit_zone: int, is_alt: bool = false, backstab: bool = false) -> float:
+	if fire_mode == GameEnums.FireMode.MELEE and is_alt and alt_melee_damage > 0.0:
+		if backstab and alt_melee_backstab_damage > 0.0:
+			return alt_melee_backstab_damage
+		return alt_melee_damage
 	# Use exact Valorant range-band damage table when populated
 	if body_dmg_near > 0.0:
 		if distance < range_mid_m:

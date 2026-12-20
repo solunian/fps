@@ -15,6 +15,7 @@ mono_crash.*.json
 # Build outputs (keep helper scripts in builds/)
 builds/macos/
 builds/windows/
+builds/web/
 builds/*.zip
 *.app/
 *.exe

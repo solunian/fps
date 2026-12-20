@@ -80,10 +80,12 @@ func execute_rewound(
 			saved[pid] = {
 				"pos": p.global_position,
 				"crouched": p.is_crouched,
+				"yaw": p.aim_yaw,
 			}
 			var rs: Dictionary = rewind_states[pid]
 			p.global_position = rs["pos"]
 			p.is_crouched = bool(rs["crouched"])
+			p.aim_yaw = float(rs.get("yaw", p.aim_yaw))
 			p._update_capsule_and_hitboxes()
 
 	var result: Variant = callback.call()
@@ -95,6 +97,7 @@ func execute_rewound(
 			if p != null and is_instance_valid(p):
 				p.global_position = saved[pid]["pos"]
 				p.is_crouched = bool(saved[pid]["crouched"])
+				p.aim_yaw = float(saved[pid]["yaw"])
 				p._update_capsule_and_hitboxes()
 
 	return result

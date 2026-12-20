@@ -21,12 +21,23 @@ func trigger_hitmarker(is_headshot: bool) -> void:
 	_hitmarker_head = is_headshot
 	queue_redraw()
 
+func refresh_preview() -> void:
+	queue_redraw()
+
 func set_state(spread_deg: float, scoped: bool) -> void:
+	if absf(dynamic_spread_deg - spread_deg) < 0.01 and is_scoped == scoped:
+		return
 	dynamic_spread_deg = spread_deg
 	is_scoped = scoped
 	queue_redraw()
 
 func set_error_state(move_err: float, fire_err: float, total_err: float, scoped: bool, z_level: int) -> void:
+	if (absf(movement_error_deg - move_err) < 0.015
+		and absf(firing_error_deg - fire_err) < 0.015
+		and absf(dynamic_spread_deg - total_err) < 0.015
+		and is_scoped == scoped
+		and zoom_level == z_level):
+		return
 	movement_error_deg = move_err
 	firing_error_deg = fire_err
 	dynamic_spread_deg = total_err
@@ -57,7 +68,7 @@ func _draw() -> void:
 		var dot_col: Color = Color(1.0, 0.24, 0.22, 0.95) if movement_error_deg < 0.35 else Color(1.0, 0.65, 0.20, 0.55)
 		draw_circle(center, 2.8 if movement_error_deg < 0.35 else 5.0, dot_col)
 		if zoom_level == 2:
-			draw_string(ThemeDB.fallback_font, center + Vector2(14, -14), "5.0x", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.95, 0.95, 0.65))
+			draw_string(UITheme.get_font(UITheme.FontRole.UI_SEMI, 0), center + Vector2(14, -14), "5.0x", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.95, 0.95, 0.65))
 	else:
 		var base_col: Color = SettingsManager.crosshair_color
 		var col: Color = Color(base_col.r, base_col.g, base_col.b, clampf(SettingsManager.crosshair_inner_opacity, 0.1, 1.0))

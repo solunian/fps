@@ -84,5 +84,6 @@ Supported CLI flags:
 3. Outputs:
    - `builds/FPS-Windows.zip` (contains `FPS.exe` + `.pck`)
    - `builds/FPS-macOS.zip` (contains `FPS.app` universal Apple Silicon + Intel bundle)
+   - `builds/FPS-Web.zip` (contains `index.html`, `.wasm`, `.js`, and `.pck` HTML5/WASM build)
 
 > **macOS Signing / Notarization Note**: `builds/build.sh` ad-hoc signs `FPS.app` (`codesign --sign -`). Without an Apple Developer ID certificate and notarization credentials, recipients opening `FPS.app` for the first time may need to right-click → **Open** (or clear quarantine via `xattr -cr FPS.app`).

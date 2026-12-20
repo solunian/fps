@@ -12,6 +12,7 @@ signal match_config_updated
 signal servers_discovered(servers: Array)
 signal match_start_requested
 signal return_to_lobby_requested
+signal peer_game_world_ready(peer_id: int)
 
 const DISCOVERY_MAGIC: String = "FPS_LAN_V1"
 
@@ -28,12 +29,16 @@ var diagnostics: NetworkDiagnostics = NetworkDiagnostics.new()
 # LAN UDP discovery
 var _udp_listen: PacketPeerUDP = null
 var _udp_query: PacketPeerUDP = null
-var _broadcast_timer: float = 0.0
 var _query_timer: float = 0.0
 var _ping_timer: float = 0.0
 var _discovered: Dictionary = {} # "ip:port" -> info dict
 var _is_scanning: bool = false
 var _next_bot_id: int = 9001
+
+# Scene readiness tracking so GameWorld RPCs are never sent before a peer loads GameWorld
+var _peers_in_game_world: Dictionary = {} # peer_id -> true
+var server_in_game_world: bool = false
+var local_in_game_world: bool = false
 
 func _ready() -> void:
 	multiplayer.peer_connected.connect(_on_peer_connected)
@@ -46,7 +51,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	diagnostics.update(delta)
 
-	# Host LAN broadcast response + periodic beacon
+	# Reply directly to the ephemeral port each browser bound.
 	if is_hosting and _udp_listen != null:
 		while _udp_listen.get_available_packet_count() > 0:
 			var pkt: PackedByteArray = _udp_listen.get_packet()
@@ -55,10 +60,6 @@ func _process(delta: float) -> void:
 			var msg: String = pkt.get_string_from_utf8()
 			if msg == DISCOVERY_MAGIC + "|PING":
 				_send_beacon_to(from_ip, from_port)
-		_broadcast_timer += delta
-		if _broadcast_timer >= 1.5:
-			_broadcast_timer = 0.0
-			_send_beacon_to("255.255.255.255", GameEnums.DISCOVERY_PORT)
 
 	# Client LAN discovery listener
 	if _is_scanning and _udp_query != null:
@@ -78,6 +79,7 @@ func _process(delta: float) -> void:
 		_query_timer += delta
 		if _query_timer >= 1.0:
 			_query_timer = 0.0
+			send_lan_probe()
 			_prune_and_emit_servers()
 
 	# Periodic ping measurement
@@ -104,18 +106,36 @@ func get_local_peer_id() -> int:
 	return multiplayer.get_unique_id()
 
 func get_local_ip() -> String:
-	var addrs: PackedStringArray = IP.get_local_addresses()
-	for a: String in addrs:
-		if a.find(":") != -1:
-			continue # Skip IPv6
-		if a.begins_with("127.") or a.begins_with("169.254."):
-			continue
-		if a.begins_with("192.168.") or a.begins_with("10.") or a.begins_with("172."):
-			return a
-	for a: String in addrs:
-		if a.find(":") == -1 and not a.begins_with("127."):
-			return a
-	return "127.0.0.1"
+	return _select_lan_ip(IP.get_local_interfaces())
+
+func _select_lan_ip(interfaces: Array) -> String:
+	var best_ip := "127.0.0.1"
+	var best_score := -1
+	for adapter: Dictionary in interfaces:
+		var device := str(adapter.get("name", "")).to_lower()
+		var label := str(adapter.get("friendly", "")).to_lower()
+		# Windows often exposes a GUID as the device name. Check both names.
+		var virtual := false
+		for marker: String in ["warp", "cloudflare", "vpn", "tun", "tap", "wireguard", "tailscale", "zerotier", "virtual", "vethernet", "vmnet", "vbox", "docker", "bridge"]:
+			if marker in device or marker in label:
+				virtual = true
+				break
+		var physical := device.begins_with("en") or device.begins_with("eth") or device.begins_with("wl") or "wi-fi" in label or "ethernet" in label
+		for address: String in adapter.get("addresses", []):
+			if ":" in address or not address.is_valid_ip_address() or address.begins_with("127.") or address == "0.0.0.0":
+				continue
+			var second := address.get_slice(".", 1).to_int()
+			var private_ip := address.begins_with("10.") or address.begins_with("192.168.") or (address.begins_with("172.") and second >= 16 and second <= 31)
+			# Keep tunnels available for VPN-only games and link-local for direct cables.
+			var score := 0 if virtual else (4 if physical else 2)
+			if private_ip:
+				score += 1
+			if address.begins_with("169.254."):
+				score = 0
+			if score > best_score:
+				best_score = score
+				best_ip = address
+	return best_ip
 
 func host_game(port: int = GameEnums.DEFAULT_PORT, max_players: int = 10, dedicated: bool = false) -> Error:
 	disconnect_game(false)
@@ -180,6 +200,9 @@ func disconnect_game(emit_signal_flag: bool = true) -> void:
 	var was_active: bool = is_hosting or is_connected_client
 	is_hosting = false
 	is_connected_client = false
+	_peers_in_game_world.clear()
+	server_in_game_world = false
+	local_in_game_world = false
 	players.clear()
 	if emit_signal_flag and was_active:
 		server_closed.emit("Disconnected")
@@ -187,10 +210,9 @@ func disconnect_game(emit_signal_flag: bool = true) -> void:
 func _start_lan_beacon() -> void:
 	_stop_lan_beacon()
 	_udp_listen = PacketPeerUDP.new()
-	_udp_listen.set_broadcast_enabled(true)
-	var err: Error = _udp_listen.bind(GameEnums.DISCOVERY_PORT)
+	var err: Error = _udp_listen.bind(GameEnums.DISCOVERY_PORT, "0.0.0.0")
 	if err != OK:
-		# Port might be busy if testing 2 instances locally; keep server running without beacon
+		push_warning("LAN discovery unavailable on UDP %d. Join by IP instead." % GameEnums.DISCOVERY_PORT)
 		_udp_listen = null
 
 func _stop_lan_beacon() -> void:
@@ -217,11 +239,12 @@ func start_lan_scan() -> void:
 	stop_lan_scan()
 	_discovered.clear()
 	_udp_query = PacketPeerUDP.new()
-	_udp_query.set_broadcast_enabled(true)
-	var err: Error = _udp_query.bind(0)
+	var err: Error = _udp_query.bind(0, "0.0.0.0")
 	if err != OK:
 		_udp_query = null
 		return
+	_udp_query.set_broadcast_enabled(true)
+	_query_timer = 0.0
 	_is_scanning = true
 	send_lan_probe()
 
@@ -258,6 +281,7 @@ func _on_peer_connected(id: int) -> void:
 		_rpc_sync_config.rpc_id(id, GameState.get_config_dict())
 
 func _on_peer_disconnected(id: int) -> void:
+	_peers_in_game_world.erase(id)
 	if players.has(id):
 		players.erase(id)
 		players_updated.emit()
@@ -405,6 +429,10 @@ func host_start_match() -> void:
 		for pid: int in players.keys():
 			if int(players[pid]["team"]) != GameEnums.Team.ATTACKERS and int(players[pid]["team"]) != GameEnums.Team.DEFENDERS:
 				players[pid]["team"] = _pick_balanced_team()
+	_peers_in_game_world.clear()
+	server_in_game_world = false
+	if is_network_active():
+		_rpc_server_game_world_state.rpc(false)
 	_rpc_sync_config.rpc(GameState.get_config_dict())
 	_rpc_sync_players.rpc(players)
 	_rpc_start_match.rpc()
@@ -412,7 +440,44 @@ func host_start_match() -> void:
 func host_return_to_lobby() -> void:
 	if not is_hosting:
 		return
+	_peers_in_game_world.clear()
+	server_in_game_world = false
+	if is_network_active():
+		_rpc_server_game_world_state.rpc(false)
 	_rpc_return_to_lobby.rpc()
+
+func notify_game_world_ready() -> void:
+	local_in_game_world = true
+	if is_hosting:
+		server_in_game_world = true
+		if is_network_active():
+			_rpc_server_game_world_state.rpc(true)
+	elif is_connected_client and multiplayer.has_multiplayer_peer():
+		_rpc_client_game_world_ready.rpc_id(1)
+
+func notify_game_world_exiting() -> void:
+	local_in_game_world = false
+	if is_hosting:
+		server_in_game_world = false
+		_peers_in_game_world.clear()
+		if is_network_active():
+			_rpc_server_game_world_state.rpc(false)
+	elif is_connected_client and multiplayer.has_multiplayer_peer():
+		_rpc_client_game_world_left.rpc_id(1)
+
+func get_game_world_peers() -> Array[int]:
+	var out: Array[int] = []
+	if not is_network_active():
+		return out
+	var self_id: int = get_local_peer_id()
+	for pid_v: Variant in _peers_in_game_world.keys():
+		var pid: int = int(pid_v)
+		if pid != self_id:
+			out.append(pid)
+	return out
+
+func is_peer_in_game_world(pid: int) -> bool:
+	return _peers_in_game_world.has(pid)
 
 func _apply_team_change(pid: int, new_team: int) -> void:
 	if not players.has(pid):
@@ -496,8 +561,32 @@ func _rpc_start_match() -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _rpc_return_to_lobby() -> void:
+	local_in_game_world = false
+	server_in_game_world = false
+	_peers_in_game_world.clear()
 	return_to_lobby_requested.emit()
 	GameState.go_to_scene("res://scenes/lobby.tscn")
+
+@rpc("any_peer", "reliable")
+func _rpc_client_game_world_ready() -> void:
+	if not is_hosting:
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	_peers_in_game_world[sender] = true
+	if server_in_game_world:
+		_rpc_server_game_world_state.rpc_id(sender, true)
+	peer_game_world_ready.emit(sender)
+
+@rpc("any_peer", "reliable")
+func _rpc_client_game_world_left() -> void:
+	if not is_hosting:
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	_peers_in_game_world.erase(sender)
+
+@rpc("authority", "reliable")
+func _rpc_server_game_world_state(active: bool) -> void:
+	server_in_game_world = active
 
 @rpc("any_peer", "unreliable")
 func _rpc_ping(client_msec: int) -> void:

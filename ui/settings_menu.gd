@@ -3,45 +3,197 @@ extends Control
 
 signal closed
 
+const LABEL_WIDTH: float = 230.0
+const CROSSHAIR_PRESETS: Array[Dictionary] = [
+	{"name": "Cyan Cross", "col": Color(0.0, 1.0, 0.72), "sz": 6.0, "th": 2.0, "gap": 3.0, "out": true, "dot": false, "ds": 2.0},
+	{"name": "Dot Only", "col": Color(0.0, 1.0, 0.85), "sz": 0.0, "th": 2.0, "gap": 0.0, "out": true, "dot": true, "ds": 3.0},
+	{"name": "Classic Green", "col": Color(0.18, 1.0, 0.28), "sz": 7.0, "th": 2.0, "gap": 4.0, "out": true, "dot": false, "ds": 2.0},
+	{"name": "White Tight", "col": Color(0.98, 0.98, 0.98), "sz": 4.0, "th": 2.0, "gap": 2.0, "out": true, "dot": false, "ds": 2.0},
+	{"name": "Amber", "col": Color(1.0, 0.76, 0.14), "sz": 5.0, "th": 2.0, "gap": 3.0, "out": true, "dot": true, "ds": 2.0},
+]
+const RESOLUTIONS: Array[Vector2i] = [
+	Vector2i(1280, 720),
+	Vector2i(1440, 900),
+	Vector2i(1600, 900),
+	Vector2i(1920, 1080),
+	Vector2i(2560, 1440),
+]
+
 var _rebinding_action: String = ""
 var _rebind_buttons: Dictionary = {}
 var _status_label: Label
+var _pending_fs: bool = false
+var _pending_res: Vector2i = Vector2i(1280, 720)
+var _fs_changed: bool = false
+var _res_changed: bool = false
+
+var _snap_cfg: Dictionary = {}
+
+var _ch_size_s: HSlider
+var _ch_thick_s: HSlider
+var _ch_gap_s: HSlider
+var _ch_opacity_s: HSlider
+var _ch_out_cb: CheckBox
+var _ch_dot_cb: CheckBox
+var _ch_dot_s: HSlider
+var _ch_move_cb: CheckBox
+var _ch_fire_cb: CheckBox
+var _ch_picker: ColorPickerButton
+var _preview_ch: CrosshairUI
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	theme = UITheme.build_app_theme()
+	_pending_fs = SettingsManager.is_window_fullscreen()
+	_pending_res = SettingsManager.resolution
+	_capture_snapshot()
 	_build_ui()
+
+# ---------------------------------------------------------------------------
+# Snapshot / Revert / Commit
+# ---------------------------------------------------------------------------
+
+func _capture_snapshot() -> void:
+	_snap_cfg = {
+		"mouse_sensitivity": SettingsManager.mouse_sensitivity,
+		"ads_sensitivity_multiplier": SettingsManager.ads_sensitivity_multiplier,
+		"player_name": SettingsManager.player_name,
+		"show_net_stats": SettingsManager.show_net_stats,
+		"crosshair_color": SettingsManager.crosshair_color,
+		"crosshair_inner_opacity": SettingsManager.crosshair_inner_opacity,
+		"crosshair_size": SettingsManager.crosshair_size,
+		"crosshair_thickness": SettingsManager.crosshair_thickness,
+		"crosshair_gap": SettingsManager.crosshair_gap,
+		"crosshair_outline": SettingsManager.crosshair_outline,
+		"crosshair_outline_opacity": SettingsManager.crosshair_outline_opacity,
+		"crosshair_center_dot": SettingsManager.crosshair_center_dot,
+		"crosshair_center_dot_size": SettingsManager.crosshair_center_dot_size,
+		"crosshair_movement_error": SettingsManager.crosshair_movement_error,
+		"crosshair_firing_error": SettingsManager.crosshair_firing_error,
+		"crosshair_movement_error_mult": SettingsManager.crosshair_movement_error_mult,
+		"crosshair_firing_error_mult": SettingsManager.crosshair_firing_error_mult,
+		"master_volume": SettingsManager.master_volume,
+		"sfx_volume": SettingsManager.sfx_volume,
+		"vsync": SettingsManager.vsync,
+		"max_fps": SettingsManager.max_fps,
+		"graphics_quality": SettingsManager.graphics_quality,
+		"keybinds": SettingsManager.keybinds.duplicate(),
+	}
+
+func _restore_snapshot() -> void:
+	SettingsManager.mouse_sensitivity = float(_snap_cfg["mouse_sensitivity"])
+	SettingsManager.ads_sensitivity_multiplier = float(_snap_cfg["ads_sensitivity_multiplier"])
+	SettingsManager.player_name = str(_snap_cfg["player_name"])
+	SettingsManager.show_net_stats = bool(_snap_cfg["show_net_stats"])
+	SettingsManager.crosshair_color = _snap_cfg["crosshair_color"] as Color
+	SettingsManager.crosshair_inner_opacity = float(_snap_cfg["crosshair_inner_opacity"])
+	SettingsManager.crosshair_size = float(_snap_cfg["crosshair_size"])
+	SettingsManager.crosshair_thickness = float(_snap_cfg["crosshair_thickness"])
+	SettingsManager.crosshair_gap = float(_snap_cfg["crosshair_gap"])
+	SettingsManager.crosshair_outline = bool(_snap_cfg["crosshair_outline"])
+	SettingsManager.crosshair_outline_opacity = float(_snap_cfg["crosshair_outline_opacity"])
+	SettingsManager.crosshair_center_dot = bool(_snap_cfg["crosshair_center_dot"])
+	SettingsManager.crosshair_center_dot_size = float(_snap_cfg["crosshair_center_dot_size"])
+	SettingsManager.crosshair_movement_error = bool(_snap_cfg["crosshair_movement_error"])
+	SettingsManager.crosshair_firing_error = bool(_snap_cfg["crosshair_firing_error"])
+	SettingsManager.crosshair_movement_error_mult = float(_snap_cfg["crosshair_movement_error_mult"])
+	SettingsManager.crosshair_firing_error_mult = float(_snap_cfg["crosshair_firing_error_mult"])
+	SettingsManager.master_volume = float(_snap_cfg["master_volume"])
+	SettingsManager.sfx_volume = float(_snap_cfg["sfx_volume"])
+	SettingsManager.vsync = bool(_snap_cfg["vsync"])
+	SettingsManager.max_fps = int(_snap_cfg["max_fps"])
+	SettingsManager.graphics_quality = int(_snap_cfg["graphics_quality"])
+	if _snap_cfg.has("keybinds"):
+		SettingsManager.keybinds = (_snap_cfg["keybinds"] as Dictionary).duplicate()
+		SettingsManager.apply_keybinds()
+	SettingsManager.apply_audio()
+	SettingsManager.apply_graphics_quality()
+
+func _commit_video_flags() -> void:
+	if _fs_changed:
+		SettingsManager.fullscreen = _pending_fs
+	if _res_changed:
+		SettingsManager.resolution = _pending_res
+
+func _apply_settings() -> void:
+	_commit_video_flags()
+	SettingsManager.apply_all(_fs_changed or _res_changed)
+	_fs_changed = false
+	_res_changed = false
+	_capture_snapshot()
+	SettingsManager.save_settings()
+	_set_status("Settings applied and saved.", UITheme.ACCENT_GREEN)
+
+func _save_and_close() -> void:
+	AudioManager.play_2d("ui_click", -8.0)
+	_commit_video_flags()
+	var touch_window_mode: bool = _fs_changed or _res_changed
+	SettingsManager.apply_all(touch_window_mode)
+	SettingsManager.save_settings()
+	_close_panel()
+
+func _cancel_and_close() -> void:
+	AudioManager.play_2d("ui_click", -10.0)
+	_restore_snapshot()
+	_close_panel()
+
+func _close_panel() -> void:
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		vp.gui_release_focus()
+	closed.emit()
+	queue_free()
+
+func _set_status(msg: String, col: Color = UITheme.TEXT_MUTED) -> void:
+	if _status_label != null:
+		_status_label.text = msg
+		_status_label.add_theme_color_override("font_color", col)
+
+# ---------------------------------------------------------------------------
+# Root Shell
+# ---------------------------------------------------------------------------
 
 func _build_ui() -> void:
 	var dim: ColorRect = ColorRect.new()
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.03, 0.04, 0.06, 0.86)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.03, 0.05, 0.82)
 	add_child(dim)
 
 	var center: CenterContainer = CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 
 	var panel: PanelContainer = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(780, 560)
-	panel.add_theme_stylebox_override("panel", UITheme.panel_style(UITheme.BG_PANEL, UITheme.BORDER, 6, 1))
+	panel.custom_minimum_size = Vector2(820, 580)
+	panel.add_theme_stylebox_override("panel", UITheme.panel_style(UITheme.BG_PANEL, UITheme.BORDER, 6, 1, 20, 16))
 	center.add_child(panel)
 
 	var root: VBoxContainer = VBoxContainer.new()
-	root.add_theme_constant_override("separation", 10)
+	root.add_theme_constant_override("separation", 12)
 	panel.add_child(root)
 
+	var accent_line: ColorRect = ColorRect.new()
+	accent_line.custom_minimum_size = Vector2(0, 3)
+	accent_line.color = UITheme.ACCENT
+	root.add_child(accent_line)
+
 	var header: HBoxContainer = HBoxContainer.new()
-	var title: Label = UITheme.make_label("SETTINGS", 22, UITheme.TEXT_MAIN)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(title)
+	header.add_theme_constant_override("separation", 10)
+	var title_vb: VBoxContainer = VBoxContainer.new()
+	title_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_vb.add_theme_constant_override("separation", 1)
+	title_vb.add_child(UITheme.make_label("SETTINGS", 28, UITheme.TEXT_MAIN, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.DISPLAY, 2))
+	title_vb.add_child(UITheme.make_label("Changes take effect cleanly without disrupting fullscreen.", 11, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.BODY))
+	header.add_child(title_vb)
+
+	var cancel_btn: Button = UITheme.make_button("CANCEL", false, 34)
+	cancel_btn.custom_minimum_size = Vector2(96, 34)
+	cancel_btn.pressed.connect(_cancel_and_close)
+	header.add_child(cancel_btn)
+
 	var save_btn: Button = UITheme.make_button("SAVE & CLOSE", true, 34)
 	save_btn.custom_minimum_size = Vector2(140, 34)
-	save_btn.pressed.connect(func() -> void:
-		SettingsManager.apply_all()
-		SettingsManager.save_settings()
-		closed.emit()
-		queue_free()
-	)
+	save_btn.pressed.connect(_save_and_close)
 	header.add_child(save_btn)
 	root.add_child(header)
 
@@ -51,241 +203,357 @@ func _build_ui() -> void:
 
 	tabs.add_child(_build_gameplay_tab())
 	tabs.add_child(_build_crosshair_tab())
-	tabs.add_child(_build_audio_video_tab())
+	tabs.add_child(_build_video_tab())
+	tabs.add_child(_build_audio_tab())
 	tabs.add_child(_build_keybinds_tab())
 
-	_status_label = UITheme.make_label("Changes persist in user://settings.cfg", 12, UITheme.TEXT_MUTED)
-	root.add_child(_status_label)
+	var footer: HBoxContainer = HBoxContainer.new()
+	_status_label = UITheme.make_label("Saved to user://settings.cfg  •  ESC closes", 12, UITheme.TEXT_MUTED)
+	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(_status_label)
+
+	var apply_btn: Button = UITheme.make_button("APPLY", false, 30)
+	apply_btn.custom_minimum_size = Vector2(88, 30)
+	apply_btn.pressed.connect(_apply_settings)
+	footer.add_child(apply_btn)
+	root.add_child(footer)
+
+# ---------------------------------------------------------------------------
+# Tab 1: Gameplay
+# ---------------------------------------------------------------------------
 
 func _build_gameplay_tab() -> Control:
-	var vb: VBoxContainer = VBoxContainer.new()
-	vb.name = "Gameplay"
-	vb.add_theme_constant_override("separation", 10)
+	var tab: Dictionary = _make_tab_scroll("Gameplay", 12)
+	var vb: VBoxContainer = tab["content"] as VBoxContainer
 
-	# Player name
-	var name_row: HBoxContainer = HBoxContainer.new()
-	var n_lbl: Label = UITheme.make_label("Player Name", 14)
-	n_lbl.custom_minimum_size = Vector2(220, 0)
-	name_row.add_child(n_lbl)
+	vb.add_child(UITheme.make_section_header("Player Profile"))
 	var name_edit: LineEdit = LineEdit.new()
 	name_edit.text = SettingsManager.player_name
 	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_edit.max_length = 20
 	name_edit.text_changed.connect(func(t: String) -> void: SettingsManager.player_name = t.strip_edges())
-	name_row.add_child(name_edit)
-	vb.add_child(name_row)
+	vb.add_child(_labeled_row("Display Name", name_edit))
 
+	vb.add_child(UITheme.make_section_header("Aim & Camera"))
 	vb.add_child(_slider_row("Mouse Sensitivity", 0.0005, 0.008, 0.0001, SettingsManager.mouse_sensitivity,
-		func(v: float) -> void: SettingsManager.mouse_sensitivity = v))
+		func(v: float) -> void: SettingsManager.mouse_sensitivity = v,
+		func(v: float) -> String: return "%.4f" % v))
 	vb.add_child(_slider_row("ADS Sensitivity Mult", 0.2, 1.2, 0.05, SettingsManager.ads_sensitivity_multiplier,
-		func(v: float) -> void: SettingsManager.ads_sensitivity_multiplier = v))
-	vb.add_child(_slider_row("Field of View (FOV)", 70.0, 110.0, 1.0, SettingsManager.fov,
-		func(v: float) -> void: SettingsManager.fov = v))
+		func(v: float) -> void: SettingsManager.ads_sensitivity_multiplier = v,
+		func(v: float) -> String: return "%.2f×" % v))
 
-	var net_cb: CheckBox = CheckBox.new()
-	net_cb.text = "Show Network Diagnostics Overlay (F3)"
-	net_cb.button_pressed = SettingsManager.show_net_stats
-	net_cb.toggled.connect(func(on: bool) -> void: SettingsManager.show_net_stats = on)
-	vb.add_child(net_cb)
-	return vb
+	var fov_val: Label = UITheme.make_label(
+		"%d° (Locked 16:9)" % int(roundf(SettingsManager.LOCKED_HORIZONTAL_FOV)),
+		13,
+		UITheme.TEXT_MUTED
+	)
+	fov_val.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_child(_labeled_row("Field of View (H-FOV)", fov_val))
+
+	vb.add_child(UITheme.make_section_header("Diagnostics"))
+	vb.add_child(_checkbox_row(
+		"Show Network Diagnostics Overlay (F3)",
+		SettingsManager.show_net_stats,
+		func(on: bool) -> void: SettingsManager.show_net_stats = on
+	))
+
+	return tab["scroll"] as Control
+
+# ---------------------------------------------------------------------------
+# Tab 2: Crosshair
+# ---------------------------------------------------------------------------
 
 func _build_crosshair_tab() -> Control:
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.name = "Crosshair"
-	var vb: VBoxContainer = VBoxContainer.new()
-	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vb.add_theme_constant_override("separation", 8)
-	scroll.add_child(vb)
+	var tab: Dictionary = _make_tab_scroll("Crosshair", 10)
+	var vb: VBoxContainer = tab["content"] as VBoxContainer
 
-	# Live Crosshair Preview (Valorant-style dark grey backdrop)
+	vb.add_child(UITheme.make_section_header("Preview & Presets"))
 	var preview_box: PanelContainer = PanelContainer.new()
-	preview_box.custom_minimum_size = Vector2(0, 96)
-	preview_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.24, 0.27, 0.31, 1.0), UITheme.BORDER, 4, 1))
-	var preview_ch: CrosshairUI = CrosshairUI.new()
-	preview_ch.is_preview = true
-	preview_ch.custom_minimum_size = Vector2(0, 82)
-	preview_box.add_child(preview_ch)
+	preview_box.custom_minimum_size = Vector2(0, 102)
+	preview_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.20, 0.24, 0.29, 1.0), UITheme.BORDER, 5, 1, 0, 0))
+	_preview_ch = CrosshairUI.new()
+	_preview_ch.is_preview = true
+	_preview_ch.custom_minimum_size = Vector2(0, 100)
+	preview_box.add_child(_preview_ch)
 	vb.add_child(preview_box)
 
-	var refresh_preview: Callable = func() -> void: preview_ch.queue_redraw()
+	var preset_row: HBoxContainer = HBoxContainer.new()
+	preset_row.add_theme_constant_override("separation", 6)
+	var plbl: Label = UITheme.make_label("Presets", 12, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI, 1)
+	plbl.custom_minimum_size = Vector2(68, 0)
+	preset_row.add_child(plbl)
+	for p: Dictionary in CROSSHAIR_PRESETS:
+		var pb: Button = UITheme.make_button(str(p["name"]), false, 28)
+		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var pd: Dictionary = p
+		pb.pressed.connect(func() -> void: _apply_crosshair_preset(pd))
+		preset_row.add_child(pb)
+	vb.add_child(preset_row)
 
-	vb.add_child(_slider_row("Inner Line Length", 0.0, 20.0, 1.0, SettingsManager.crosshair_size,
+	vb.add_child(UITheme.make_section_header("Inner Lines & Color"))
+	var r_sz: Dictionary = _slider_row_ref("Line Length", 0.0, 20.0, 1.0, SettingsManager.crosshair_size,
 		func(v: float) -> void:
 			SettingsManager.crosshair_size = v
-			refresh_preview.call()
-	))
-	vb.add_child(_slider_row("Inner Line Thickness", 1.0, 8.0, 1.0, SettingsManager.crosshair_thickness,
+			_preview_ch.refresh_preview(),
+		func(v: float) -> String: return "%d px" % int(roundf(v)))
+	_ch_size_s = r_sz["slider"] as HSlider
+	vb.add_child(r_sz["row"] as Control)
+
+	var r_th: Dictionary = _slider_row_ref("Line Thickness", 1.0, 8.0, 1.0, SettingsManager.crosshair_thickness,
 		func(v: float) -> void:
 			SettingsManager.crosshair_thickness = v
-			refresh_preview.call()
-	))
-	vb.add_child(_slider_row("Inner Line Offset (Gap)", 0.0, 20.0, 1.0, SettingsManager.crosshair_gap,
+			_preview_ch.refresh_preview(),
+		func(v: float) -> String: return "%d px" % int(roundf(v)))
+	_ch_thick_s = r_th["slider"] as HSlider
+	vb.add_child(r_th["row"] as Control)
+
+	var r_gap: Dictionary = _slider_row_ref("Center Gap", 0.0, 20.0, 1.0, SettingsManager.crosshair_gap,
 		func(v: float) -> void:
 			SettingsManager.crosshair_gap = v
-			refresh_preview.call()
-	))
-	vb.add_child(_slider_row("Inner Line Opacity", 0.1, 1.0, 0.05, SettingsManager.crosshair_inner_opacity,
+			_preview_ch.refresh_preview(),
+		func(v: float) -> String: return "%d px" % int(roundf(v)))
+	_ch_gap_s = r_gap["slider"] as HSlider
+	vb.add_child(r_gap["row"] as Control)
+
+	var r_op: Dictionary = _slider_row_ref("Line Opacity", 0.1, 1.0, 0.05, SettingsManager.crosshair_inner_opacity,
 		func(v: float) -> void:
 			SettingsManager.crosshair_inner_opacity = v
-			refresh_preview.call()
-	))
+			_preview_ch.refresh_preview(),
+		func(v: float) -> String: return "%d%%" % int(roundf(v * 100.0)))
+	_ch_opacity_s = r_op["slider"] as HSlider
+	vb.add_child(r_op["row"] as Control)
 
-	var out_cb: CheckBox = CheckBox.new()
-	out_cb.text = "Outlines"
-	out_cb.button_pressed = SettingsManager.crosshair_outline
-	out_cb.toggled.connect(func(on: bool) -> void:
-		SettingsManager.crosshair_outline = on
-		refresh_preview.call()
+	_ch_picker = ColorPickerButton.new()
+	_ch_picker.color = SettingsManager.crosshair_color
+	_ch_picker.custom_minimum_size = Vector2(100, 28)
+	_ch_picker.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_ch_picker.color_changed.connect(func(c: Color) -> void:
+		SettingsManager.crosshair_color = c
+		_preview_ch.refresh_preview()
 	)
-	vb.add_child(out_cb)
+	vb.add_child(_labeled_row("Crosshair Color", _ch_picker))
+
+	vb.add_child(UITheme.make_section_header("Outline & Center Dot"))
+	var toggles_row: HBoxContainer = HBoxContainer.new()
+	toggles_row.add_theme_constant_override("separation", 24)
+	_ch_out_cb = _checkbox_row("Outlines", SettingsManager.crosshair_outline, func(on: bool) -> void:
+		SettingsManager.crosshair_outline = on
+		_preview_ch.refresh_preview()
+	)
+	toggles_row.add_child(_ch_out_cb)
+	_ch_dot_cb = _checkbox_row("Center Dot", SettingsManager.crosshair_center_dot, func(on: bool) -> void:
+		SettingsManager.crosshair_center_dot = on
+		_preview_ch.refresh_preview()
+	)
+	toggles_row.add_child(_ch_dot_cb)
+	vb.add_child(toggles_row)
+
 	vb.add_child(_slider_row("Outline Opacity", 0.0, 1.0, 0.05, SettingsManager.crosshair_outline_opacity,
 		func(v: float) -> void:
 			SettingsManager.crosshair_outline_opacity = v
-			refresh_preview.call()
-	))
+			_preview_ch.refresh_preview(),
+		func(v: float) -> String: return "%d%%" % int(roundf(v * 100.0))))
 
-	var dot_cb: CheckBox = CheckBox.new()
-	dot_cb.text = "Center Dot"
-	dot_cb.button_pressed = SettingsManager.crosshair_center_dot
-	dot_cb.toggled.connect(func(on: bool) -> void:
-		SettingsManager.crosshair_center_dot = on
-		refresh_preview.call()
-	)
-	vb.add_child(dot_cb)
-	vb.add_child(_slider_row("Center Dot Thickness", 1.0, 6.0, 1.0, SettingsManager.crosshair_center_dot_size,
+	var r_ds: Dictionary = _slider_row_ref("Center Dot Size", 1.0, 6.0, 1.0, SettingsManager.crosshair_center_dot_size,
 		func(v: float) -> void:
 			SettingsManager.crosshair_center_dot_size = v
-			refresh_preview.call()
+			_preview_ch.refresh_preview(),
+		func(v: float) -> String: return "%d px" % int(roundf(v)))
+	_ch_dot_s = r_ds["slider"] as HSlider
+	vb.add_child(r_ds["row"] as Control)
+
+	vb.add_child(UITheme.make_section_header("Dynamic Error Expansion"))
+	_ch_move_cb = _checkbox_row("Movement Error", SettingsManager.crosshair_movement_error, func(on: bool) -> void:
+		SettingsManager.crosshair_movement_error = on
+		_preview_ch.refresh_preview()
+	)
+	vb.add_child(_ch_move_cb)
+	vb.add_child(_slider_row("Movement Error Mult", 0.0, 2.5, 0.1, SettingsManager.crosshair_movement_error_mult,
+		func(v: float) -> void: SettingsManager.crosshair_movement_error_mult = v,
+		func(v: float) -> String: return "%.1f×" % v))
+
+	_ch_fire_cb = _checkbox_row("Firing Error", SettingsManager.crosshair_firing_error, func(on: bool) -> void:
+		SettingsManager.crosshair_firing_error = on
+		_preview_ch.refresh_preview()
+	)
+	vb.add_child(_ch_fire_cb)
+	vb.add_child(_slider_row("Firing Error Mult", 0.0, 2.5, 0.1, SettingsManager.crosshair_firing_error_mult,
+		func(v: float) -> void: SettingsManager.crosshair_firing_error_mult = v,
+		func(v: float) -> String: return "%.1f×" % v))
+
+	return tab["scroll"] as Control
+
+func _apply_crosshair_preset(p: Dictionary) -> void:
+	SettingsManager.crosshair_color = p["col"] as Color
+	SettingsManager.crosshair_size = float(p["sz"])
+	SettingsManager.crosshair_thickness = float(p["th"])
+	SettingsManager.crosshair_gap = float(p["gap"])
+	SettingsManager.crosshair_outline = bool(p["out"])
+	SettingsManager.crosshair_center_dot = bool(p["dot"])
+	SettingsManager.crosshair_center_dot_size = float(p["ds"])
+	if _ch_picker != null:
+		_ch_picker.color = SettingsManager.crosshair_color
+	if _ch_size_s != null:
+		_ch_size_s.value = SettingsManager.crosshair_size
+	if _ch_thick_s != null:
+		_ch_thick_s.value = SettingsManager.crosshair_thickness
+	if _ch_gap_s != null:
+		_ch_gap_s.value = SettingsManager.crosshair_gap
+	if _ch_out_cb != null:
+		_ch_out_cb.button_pressed = SettingsManager.crosshair_outline
+	if _ch_dot_cb != null:
+		_ch_dot_cb.button_pressed = SettingsManager.crosshair_center_dot
+	if _ch_dot_s != null:
+		_ch_dot_s.value = SettingsManager.crosshair_center_dot_size
+	if _preview_ch != null:
+		_preview_ch.refresh_preview()
+	_set_status("Preset applied: %s" % str(p["name"]), UITheme.ACCENT_TEAL)
+
+# ---------------------------------------------------------------------------
+# Tab 3: Video
+# ---------------------------------------------------------------------------
+
+func _build_video_tab() -> Control:
+	var tab: Dictionary = _make_tab_scroll("Video", 12)
+	var vb: VBoxContainer = tab["content"] as VBoxContainer
+
+	vb.add_child(UITheme.make_section_header("Display"))
+	vb.add_child(_checkbox_row("Windowed Fullscreen Mode", _pending_fs, func(on: bool) -> void:
+		_pending_fs = on
+		_fs_changed = true
 	))
 
-	var move_err_cb: CheckBox = CheckBox.new()
-	move_err_cb.text = "Movement Error (Valorant)"
-	move_err_cb.button_pressed = SettingsManager.crosshair_movement_error
-	move_err_cb.toggled.connect(func(on: bool) -> void:
-		SettingsManager.crosshair_movement_error = on
-		refresh_preview.call()
+	var res_opt: OptionButton = OptionButton.new()
+	res_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for i: int in range(RESOLUTIONS.size()):
+		var r: Vector2i = RESOLUTIONS[i]
+		res_opt.add_item("%d × %d" % [r.x, r.y], i)
+		if r == SettingsManager.resolution:
+			res_opt.select(i)
+	res_opt.item_selected.connect(func(idx: int) -> void:
+		_pending_res = RESOLUTIONS[idx]
+		_res_changed = true
 	)
-	vb.add_child(move_err_cb)
-	vb.add_child(_slider_row("Movement Error Mult", 0.0, 2.5, 0.1, SettingsManager.crosshair_movement_error_mult,
-		func(v: float) -> void: SettingsManager.crosshair_movement_error_mult = v))
+	vb.add_child(_labeled_row("Windowed Resolution", res_opt))
 
-	var fire_err_cb: CheckBox = CheckBox.new()
-	fire_err_cb.text = "Firing Error (Valorant)"
-	fire_err_cb.button_pressed = SettingsManager.crosshair_firing_error
-	fire_err_cb.toggled.connect(func(on: bool) -> void:
-		SettingsManager.crosshair_firing_error = on
-		refresh_preview.call()
+	vb.add_child(UITheme.make_section_header("Quality & Performance"))
+	var q_opt: OptionButton = OptionButton.new()
+	q_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	q_opt.add_item("Low — Max FPS (No Sun Shadows)", 0)
+	q_opt.add_item("Medium — Balanced (2K Soft Shadows)", 1)
+	q_opt.add_item("High — Crisp (4K Shadows + MSAA 2×)", 2)
+	q_opt.select(clampi(SettingsManager.graphics_quality, 0, 2))
+	q_opt.item_selected.connect(func(idx: int) -> void:
+		SettingsManager.graphics_quality = idx
+		SettingsManager.apply_graphics_quality()
+		_set_status("Graphics quality preview updated.", UITheme.ACCENT_TEAL)
 	)
-	vb.add_child(fire_err_cb)
-	vb.add_child(_slider_row("Firing Error Mult", 0.0, 2.5, 0.1, SettingsManager.crosshair_firing_error_mult,
-		func(v: float) -> void: SettingsManager.crosshair_firing_error_mult = v))
+	vb.add_child(_labeled_row("Graphics & Shadow Quality", q_opt))
 
-	var col_row: HBoxContainer = HBoxContainer.new()
-	col_row.add_child(UITheme.make_label("Crosshair Color  ", 14))
-	var picker: ColorPickerButton = ColorPickerButton.new()
-	picker.color = SettingsManager.crosshair_color
-	picker.custom_minimum_size = Vector2(90, 30)
-	picker.color_changed.connect(func(c: Color) -> void:
-		SettingsManager.crosshair_color = c
-		refresh_preview.call()
+	vb.add_child(_checkbox_row(
+		"VSync (reduces tearing)",
+		SettingsManager.vsync,
+		func(on: bool) -> void: SettingsManager.vsync = on
+	))
+
+	vb.add_child(_slider_row("Max FPS Limit", 0.0, 240.0, 30.0, float(SettingsManager.max_fps),
+		func(v: float) -> void: SettingsManager.max_fps = int(v),
+		func(v: float) -> String: return "Unlimited" if int(v) == 0 else "%d FPS" % int(v)))
+
+	var tip: Label = UITheme.make_label(
+		"Tip: Medium gives sharp 2K directional shadows with minimal GPU cost. Changing resolution while fullscreen saves cleanly for windowed mode without exiting fullscreen.",
+		11,
+		UITheme.TEXT_MUTED
 	)
-	col_row.add_child(picker)
-	vb.add_child(col_row)
-	return scroll
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(tip)
 
-func _build_audio_video_tab() -> Control:
-	var vb: VBoxContainer = VBoxContainer.new()
-	vb.name = "Audio & Video"
-	vb.add_theme_constant_override("separation", 10)
+	return tab["scroll"] as Control
 
+# ---------------------------------------------------------------------------
+# Tab 4: Audio
+# ---------------------------------------------------------------------------
+
+func _build_audio_tab() -> Control:
+	var tab: Dictionary = _make_tab_scroll("Audio", 12)
+	var vb: VBoxContainer = tab["content"] as VBoxContainer
+
+	vb.add_child(UITheme.make_section_header("Volume Mixer"))
 	vb.add_child(_slider_row("Master Volume", 0.0, 1.0, 0.05, SettingsManager.master_volume,
 		func(v: float) -> void:
 			SettingsManager.master_volume = v
-			SettingsManager.apply_audio()
-	))
+			SettingsManager.apply_audio(),
+		func(v: float) -> String: return "%d%%" % int(roundf(v * 100.0))))
 	vb.add_child(_slider_row("SFX Volume", 0.0, 1.0, 0.05, SettingsManager.sfx_volume,
 		func(v: float) -> void:
 			SettingsManager.sfx_volume = v
-			SettingsManager.apply_audio()
-	))
+			SettingsManager.apply_audio(),
+		func(v: float) -> String: return "%d%%" % int(roundf(v * 100.0))))
 
-	var res_row: HBoxContainer = HBoxContainer.new()
-	var rl: Label = UITheme.make_label("Resolution", 14)
-	rl.custom_minimum_size = Vector2(220, 0)
-	res_row.add_child(rl)
-	var res_opt: OptionButton = OptionButton.new()
-	var resolutions: Array[Vector2i] = [
-		Vector2i(1280, 720), Vector2i(1440, 900), Vector2i(1600, 900), Vector2i(1920, 1080)
-	]
-	for i: int in range(resolutions.size()):
-		res_opt.add_item("%dx%d" % [resolutions[i].x, resolutions[i].y], i)
-		if resolutions[i] == SettingsManager.resolution:
-			res_opt.select(i)
-	res_opt.item_selected.connect(func(idx: int) -> void: SettingsManager.resolution = resolutions[idx])
-	res_row.add_child(res_opt)
-	vb.add_child(res_row)
+	vb.add_child(UITheme.make_section_header("Sound Check"))
+	var test_btn: Button = UITheme.make_button("PLAY TEST SOUND", false, 34)
+	test_btn.custom_minimum_size = Vector2(180, 34)
+	test_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	test_btn.pressed.connect(func() -> void: AudioManager.play_2d("hit_head", -4.0))
+	vb.add_child(test_btn)
 
-	var fs_cb: CheckBox = CheckBox.new()
-	fs_cb.text = "Fullscreen"
-	fs_cb.button_pressed = SettingsManager.fullscreen
-	fs_cb.toggled.connect(func(on: bool) -> void: SettingsManager.fullscreen = on)
-	vb.add_child(fs_cb)
+	return tab["scroll"] as Control
 
-	var vs_cb: CheckBox = CheckBox.new()
-	vs_cb.text = "VSync"
-	vs_cb.button_pressed = SettingsManager.vsync
-	vs_cb.toggled.connect(func(on: bool) -> void: SettingsManager.vsync = on)
-	vb.add_child(vs_cb)
-
-	vb.add_child(_slider_row("Max FPS (0=Unlimited)", 0.0, 240.0, 30.0, float(SettingsManager.max_fps),
-		func(v: float) -> void: SettingsManager.max_fps = int(v)))
-
-	var q_row: HBoxContainer = HBoxContainer.new()
-	var ql: Label = UITheme.make_label("Graphics Quality", 14)
-	ql.custom_minimum_size = Vector2(220, 0)
-	q_row.add_child(ql)
-	var q_opt: OptionButton = OptionButton.new()
-	q_opt.add_item("Low (Max FPS)", 0)
-	q_opt.add_item("Medium (Balanced)", 1)
-	q_opt.add_item("High", 2)
-	q_opt.select(clampi(SettingsManager.graphics_quality, 0, 2))
-	q_opt.item_selected.connect(func(idx: int) -> void: SettingsManager.graphics_quality = idx)
-	q_row.add_child(q_opt)
-	vb.add_child(q_row)
-	return vb
+# ---------------------------------------------------------------------------
+# Tab 5: Keybinds
+# ---------------------------------------------------------------------------
 
 func _build_keybinds_tab() -> Control:
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.name = "Keybinds"
-	var vb: VBoxContainer = VBoxContainer.new()
-	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vb.add_theme_constant_override("separation", 5)
-	scroll.add_child(vb)
+	var tab: Dictionary = _make_tab_scroll("Keybinds", 6)
+	var vb: VBoxContainer = tab["content"] as VBoxContainer
 
-	var reset_btn: Button = UITheme.make_button("Reset Keybinds to Defaults", false, 30)
+	var top: HBoxContainer = HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	var hint: Label = UITheme.make_label("Click a bind button, then press any key, mouse button, or scroll wheel. ESC cancels.", 12, UITheme.TEXT_MUTED)
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(hint)
+
+	var reset_btn: Button = UITheme.make_button("RESET DEFAULTS", false, 30)
+	reset_btn.custom_minimum_size = Vector2(140, 30)
 	reset_btn.pressed.connect(func() -> void:
 		SettingsManager.reset_keybinds()
 		_refresh_keybind_labels()
+		_set_status("Keybinds reset to defaults.", UITheme.ACCENT_TEAL)
 	)
-	vb.add_child(reset_btn)
+	top.add_child(reset_btn)
+	vb.add_child(top)
 
-	for action: String in SettingsManager.REBINDABLE_ACTIONS:
-		var row: HBoxContainer = HBoxContainer.new()
-		var lbl: Label = UITheme.make_label(action.replace("_", " ").capitalize(), 13)
-		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(lbl)
-		var btn: Button = UITheme.make_button(SettingsManager.get_keybind_label(action), false, 28)
-		btn.custom_minimum_size = Vector2(150, 28)
-		var act_name: String = action
-		btn.pressed.connect(func() -> void:
-			_rebinding_action = act_name
-			btn.text = "Press key..."
-			_status_label.text = "Press any key to bind '%s' (ESC cancels)" % act_name
-		)
-		_rebind_buttons[action] = btn
-		row.add_child(btn)
-		vb.add_child(row)
-	return scroll
+	for cat: Dictionary in SettingsManager.KEYBIND_CATEGORIES:
+		vb.add_child(UITheme.make_section_header(str(cat["title"])))
+		for action_v: Variant in cat["actions"]:
+			var action: String = str(action_v)
+			var card: PanelContainer = PanelContainer.new()
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.10, 0.14, 0.19, 0.72), UITheme.BORDER_SUBTLE, 4, 1, 12, 5))
+
+			var row: HBoxContainer = HBoxContainer.new()
+			var lbl: Label = UITheme.make_label(SettingsManager.get_action_display_name(action), 13, UITheme.TEXT_MAIN, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.BODY_MEDIUM)
+			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(lbl)
+
+			var btn: Button = UITheme.make_button(SettingsManager.get_keybind_label(action), false, 28, UITheme.FontRole.UI_BOLD, 1)
+			btn.custom_minimum_size = Vector2(150, 28)
+			var act_name: String = action
+			btn.pressed.connect(func() -> void:
+				_rebinding_action = act_name
+				_refresh_keybind_labels()
+				btn.text = "Press key / mouse..."
+				_set_status(
+					"Press any key, mouse button, or scroll wheel for '%s' (ESC cancels)" % SettingsManager.get_action_display_name(act_name),
+					UITheme.ACCENT_AMBER
+				)
+			)
+			_rebind_buttons[action] = btn
+			row.add_child(btn)
+			card.add_child(row)
+			vb.add_child(card)
+
+	return tab["scroll"] as Control
 
 func _refresh_keybind_labels() -> void:
 	for action: String in _rebind_buttons.keys():
@@ -293,42 +561,106 @@ func _refresh_keybind_labels() -> void:
 		if btn != null:
 			btn.text = SettingsManager.get_keybind_label(action)
 
+# ---------------------------------------------------------------------------
+# Input / Rebinding
+# ---------------------------------------------------------------------------
+
 func _input(event: InputEvent) -> void:
 	if _rebinding_action.is_empty():
+		if event is InputEventKey:
+			var kev_idle: InputEventKey = event as InputEventKey
+			if kev_idle.pressed and not kev_idle.echo and kev_idle.keycode == KEY_ESCAPE:
+				get_viewport().set_input_as_handled()
+				_cancel_and_close()
 		return
+
 	if event is InputEventKey:
 		var kev: InputEventKey = event as InputEventKey
-		if kev.pressed:
-			get_viewport().set_input_as_handled()
-			if kev.keycode == KEY_ESCAPE:
-				_rebinding_action = ""
-				_refresh_keybind_labels()
-				_status_label.text = "Rebind cancelled."
-				return
-			var code: int = kev.physical_keycode if kev.physical_keycode != 0 else kev.keycode
-			SettingsManager.set_keybind(_rebinding_action, code)
+		if not kev.pressed or kev.echo:
+			return
+		get_viewport().set_input_as_handled()
+		if kev.keycode == KEY_ESCAPE:
 			_rebinding_action = ""
 			_refresh_keybind_labels()
-			_status_label.text = "Keybind updated."
+			_set_status("Rebind cancelled.", UITheme.TEXT_MUTED)
+			return
+		_apply_rebind_event(kev)
+	elif event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if not mb.pressed:
+			return
+		get_viewport().set_input_as_handled()
+		_apply_rebind_event(mb)
 
-func _slider_row(label_txt: String, min_v: float, max_v: float, step_v: float, cur_v: float, cb: Callable) -> Control:
+func _apply_rebind_event(ev: InputEvent) -> void:
+	var enc: String = SettingsManager.encode_input_event(ev)
+	if enc == "none":
+		return
+	var conflict: String = ""
+	for act: String in SettingsManager.REBINDABLE_ACTIONS:
+		if act != _rebinding_action and SettingsManager.get_keybind_encoded(act) == enc:
+			conflict = SettingsManager.get_action_display_name(act)
+			break
+	SettingsManager.set_keybind_encoded(_rebinding_action, enc)
+	_rebinding_action = ""
+	_refresh_keybind_labels()
+	if not conflict.is_empty():
+		_set_status("Bound to %s (also bound to %s)." % [SettingsManager.format_binding_label(enc), conflict], UITheme.ACCENT_AMBER)
+	else:
+		_set_status("Bound to %s." % SettingsManager.format_binding_label(enc), UITheme.ACCENT_GREEN)
+
+# ---------------------------------------------------------------------------
+# Row Builders
+# ---------------------------------------------------------------------------
+
+func _make_tab_scroll(tab_name: String, separation: int = 12) -> Dictionary:
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.name = tab_name
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+
+	var vb: VBoxContainer = VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", separation)
+	scroll.add_child(vb)
+
+	return {"scroll": scroll, "content": vb}
+
+func _labeled_row(label_txt: String, control: Control) -> HBoxContainer:
 	var row: HBoxContainer = HBoxContainer.new()
-	var l: Label = UITheme.make_label(label_txt, 14)
-	l.custom_minimum_size = Vector2(220, 0)
+	row.add_theme_constant_override("separation", 10)
+	var l: Label = UITheme.make_label(label_txt, 13, UITheme.TEXT_MAIN, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.BODY_MEDIUM)
+	l.custom_minimum_size = Vector2(LABEL_WIDTH, 0)
 	row.add_child(l)
+	row.add_child(control)
+	return row
+
+func _checkbox_row(text: String, pressed: bool, cb: Callable) -> CheckBox:
+	var box: CheckBox = CheckBox.new()
+	box.text = text
+	box.button_pressed = pressed
+	box.toggled.connect(cb)
+	return box
+
+func _slider_row(label_txt: String, min_v: float, max_v: float, step_v: float, cur_v: float, cb: Callable, fmt: Callable = Callable()) -> Control:
+	return _slider_row_ref(label_txt, min_v, max_v, step_v, cur_v, cb, fmt)["row"] as Control
+
+func _slider_row_ref(label_txt: String, min_v: float, max_v: float, step_v: float, cur_v: float, cb: Callable, fmt: Callable = Callable()) -> Dictionary:
 	var s: HSlider = HSlider.new()
 	s.min_value = min_v
 	s.max_value = max_v
 	s.step = step_v
 	s.value = cur_v
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(s)
-	var vl: Label = UITheme.make_label("%.4f" % cur_v if step_v < 0.01 else "%.2f" % cur_v, 13, UITheme.TEXT_MUTED)
-	vl.custom_minimum_size = Vector2(72, 0)
-	vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+	var row: HBoxContainer = _labeled_row(label_txt, s)
+	var init_txt: String = str(fmt.call(cur_v)) if fmt.is_valid() else ("%.4f" % cur_v if step_v < 0.01 else "%.2f" % cur_v)
+	var vl: Label = UITheme.make_label(init_txt, 12, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_RIGHT, UITheme.FontRole.UI_SEMI)
+	vl.custom_minimum_size = Vector2(78, 0)
 	row.add_child(vl)
+
 	s.value_changed.connect(func(v: float) -> void:
-		vl.text = "%.4f" % v if step_v < 0.01 else "%.2f" % v
+		vl.text = str(fmt.call(v)) if fmt.is_valid() else ("%.4f" % v if step_v < 0.01 else "%.2f" % v)
 		cb.call(v)
 	)
-	return row
+	return {"row": row, "slider": s, "label": vl}

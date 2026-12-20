@@ -17,6 +17,10 @@ const BTN_SLOT_5: int = 1 << 12
 const BTN_UTIL_SMOKE: int = 1 << 13
 const BTN_UTIL_FLASH: int = 1 << 14
 const BTN_UTIL_DISRUPT: int = 1 << 15
+const BTN_UTIL_MOLLY: int = 1 << 16
+const BTN_UTIL_HEAL: int = 1 << 17
+const BTN_NEXT_WEAPON: int = 1 << 18
+const BTN_PREV_WEAPON: int = 1 << 19
 
 static func make_empty(seq: int = 0) -> Dictionary:
 	return {
@@ -46,7 +50,7 @@ static func sanitize(inp: Dictionary) -> Dictionary:
 		pitch = 0.0
 	yaw = wrapf(yaw, -PI, PI)
 	pitch = clampf(pitch, deg_to_rad(-89.0), deg_to_rad(89.0))
-	var btn: int = int(inp.get("btn", 0)) & 0xFFFF
+	var btn: int = int(inp.get("btn", 0)) & 0x3FFFFF
 	return {
 		"seq": int(inp.get("seq", 0)),
 		"mx": mx,

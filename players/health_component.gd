@@ -104,9 +104,22 @@ func record_damage_dealt(victim_id: int, amount: float, hit_zone: int) -> void:
 		entry["hs"] = int(entry["hs"]) + 1
 	dealt_to[victim_id] = entry
 
+func heal(amount: float) -> float:
+	if not is_alive or amount <= 0.0 or health >= max_health:
+		return 0.0
+	var old_hp: float = health
+	health = minf(max_health, health + amount)
+	var gained: float = health - old_hp
+	if gained > 0.001:
+		health_changed.emit(health, armor, max_health, get_max_armor())
+	return gained
+
 func sync_state(new_hp: float, new_armor: float, new_armor_type: int, new_alive: bool) -> void:
+	var was_alive: bool = is_alive
 	health = new_hp
 	armor = new_armor
 	armor_type = new_armor_type
 	is_alive = new_alive
 	health_changed.emit(health, armor, max_health, get_max_armor())
+	if was_alive and not new_alive:
+		died.emit(-1, "", GameEnums.HitZone.BODY)
