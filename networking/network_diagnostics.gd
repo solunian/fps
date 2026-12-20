@@ -11,6 +11,9 @@ var reconcile_error_m: float = 0.0
 var reconcile_count: int = 0
 var pending_inputs: int = 0
 var ping_ms: int = 0
+var jitter_ms: float = 0.0
+var packet_loss_pct: float = 0.0
+var interp_delay_ms: float = 50.0
 var _snap_counter: int = 0
 var _accum_time: float = 0.0
 var _kbps_out: float = 0.0
@@ -38,8 +41,9 @@ func update(delta: float) -> void:
 		_accum_time = 0.0
 
 func get_summary() -> String:
-	return "PING: %d ms | TICK: %d Hz | SNAP: %.0f Hz\nNET: %.1f kbps up / %.1f kbps dn\nPRED: err %.3fm | corr %d | pend %d" % [
-		ping_ms, int(tick_rate_hz), snapshot_rate_hz,
+	return "PING: %dms | JIT: %.0fms | LOSS: %.1f%%\nTICK: %dHz | SNAP: %.0fHz | INT: %.0fms\nNET: %.1f/%.1f kbps | err %.3fm | c%d p%d" % [
+		ping_ms, jitter_ms, packet_loss_pct,
+		int(tick_rate_hz), snapshot_rate_hz, interp_delay_ms,
 		_kbps_out, _kbps_in,
 		reconcile_error_m, reconcile_count, pending_inputs,
 	]

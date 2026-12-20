@@ -58,6 +58,7 @@ extends Resource
 
 # Recoil (aim kick in degrees)
 @export var recoil_pattern: PackedVector2Array = PackedVector2Array()
+@export var recoil_loop_start: int = -1 # Index where max-recoil side-to-side loop starts (-1 = clamp to last)
 @export var recoil_vertical_scale: float = 1.0
 @export var recoil_horizontal_scale: float = 1.0
 @export var recoil_camera_ratio: float = 0.78
@@ -96,7 +97,13 @@ func get_fire_interval(in_ads: bool = false) -> float:
 func get_recoil_kick(shot_index: int) -> Vector2:
 	if recoil_pattern.is_empty():
 		return Vector2(1.0 * recoil_vertical_scale, 0.0)
-	var idx: int = clampi(shot_index, 0, recoil_pattern.size() - 1)
+	var idx: int = maxi(0, shot_index)
+	if idx >= recoil_pattern.size():
+		if recoil_loop_start >= 0 and recoil_loop_start < recoil_pattern.size():
+			var loop_len: int = recoil_pattern.size() - recoil_loop_start
+			idx = recoil_loop_start + ((idx - recoil_loop_start) % loop_len)
+		else:
+			idx = recoil_pattern.size() - 1
 	var p: Vector2 = recoil_pattern[idx]
 	return Vector2(p.x * recoil_vertical_scale, p.y * recoil_horizontal_scale)
 

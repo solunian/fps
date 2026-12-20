@@ -458,6 +458,7 @@ static func add_lighting(parent: Node3D, sun_rot: Vector3 = Vector3(-48, 36, 0),
 	bounce.light_energy = fill_energy
 	bounce.shadow_enabled = false
 	bounce.light_specular = 0.18
+	bounce.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	parent.add_child(bounce)
 
 	_active_suns.append(weakref(sun))

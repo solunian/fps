@@ -41,6 +41,23 @@ var vsync: bool = true
 var max_fps: int = 120
 var graphics_quality: int = 1 # 0=Low, 1=Medium, 2=High
 
+# Gameplay
+var enemy_highlight_color: String = "red" # "red", "purple", "yellow"
+var minimap_rotate: bool = false
+var minimap_size: float = 1.0
+var show_fps_counter: bool = false
+var minimal_hud: bool = false
+var auto_equip_best_weapon: bool = true
+
+# Audio QoL
+var mute_when_unfocused: bool = false
+
+const ENEMY_HIGHLIGHT_OPTIONS: Array[Dictionary] = [
+	{"id": "red", "name": "Red", "color": Color(1.0, 0.24, 0.24, 1.0)},
+	{"id": "purple", "name": "Purple", "color": Color(0.74, 0.30, 1.0, 1.0)},
+	{"id": "yellow", "name": "Yellow", "color": Color(1.0, 0.88, 0.18, 1.0)},
+]
+
 # Network / Diagnostics
 var show_net_stats: bool = false
 
@@ -137,6 +154,7 @@ var _default_keybinds: Dictionary = {}
 var _last_shadow_atlas_size: int = -1
 var _last_graphics_quality: int = -1
 var _fullscreen_guard_queued: bool = false
+var _window_focused: bool = true
 
 func _ready() -> void:
 	_capture_default_keybinds()
@@ -152,7 +170,12 @@ func _is_desktop_display() -> bool:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
+		_window_focused = true
+		apply_audio()
 		_queue_fullscreen_guard()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_window_focused = false
+		apply_audio()
 
 func _queue_fullscreen_guard() -> void:
 	if not _is_desktop_display() or not fullscreen or _fullscreen_guard_queued:
@@ -286,6 +309,7 @@ func load_settings(path: String = SETTINGS_PATH) -> void:
 
 	master_volume = float(cfg.get_value("audio", "master_volume", master_volume))
 	sfx_volume = float(cfg.get_value("audio", "sfx_volume", sfx_volume))
+	mute_when_unfocused = bool(cfg.get_value("audio", "mute_when_unfocused", mute_when_unfocused))
 
 	var res_x: int = int(cfg.get_value("video", "res_x", resolution.x))
 	var res_y: int = int(cfg.get_value("video", "res_y", resolution.y))
@@ -294,6 +318,13 @@ func load_settings(path: String = SETTINGS_PATH) -> void:
 	vsync = bool(cfg.get_value("video", "vsync", vsync))
 	max_fps = int(cfg.get_value("video", "max_fps", max_fps))
 	graphics_quality = int(cfg.get_value("video", "graphics_quality", graphics_quality))
+
+	enemy_highlight_color = normalize_enemy_highlight_color(str(cfg.get_value("gameplay", "enemy_highlight_color", enemy_highlight_color)))
+	minimap_rotate = bool(cfg.get_value("gameplay", "minimap_rotate", minimap_rotate))
+	minimap_size = clampf(float(cfg.get_value("gameplay", "minimap_size", minimap_size)), 0.8, 1.25)
+	show_fps_counter = bool(cfg.get_value("gameplay", "show_fps_counter", show_fps_counter))
+	minimal_hud = bool(cfg.get_value("gameplay", "minimal_hud", minimal_hud))
+	auto_equip_best_weapon = bool(cfg.get_value("gameplay", "auto_equip_best_weapon", auto_equip_best_weapon))
 
 	show_net_stats = bool(cfg.get_value("network", "show_net_stats", show_net_stats))
 
@@ -329,6 +360,7 @@ func save_settings(path: String = SETTINGS_PATH) -> Error:
 
 	cfg.set_value("audio", "master_volume", master_volume)
 	cfg.set_value("audio", "sfx_volume", sfx_volume)
+	cfg.set_value("audio", "mute_when_unfocused", mute_when_unfocused)
 
 	cfg.set_value("video", "res_x", resolution.x)
 	cfg.set_value("video", "res_y", resolution.y)
@@ -336,6 +368,13 @@ func save_settings(path: String = SETTINGS_PATH) -> Error:
 	cfg.set_value("video", "vsync", vsync)
 	cfg.set_value("video", "max_fps", max_fps)
 	cfg.set_value("video", "graphics_quality", graphics_quality)
+
+	cfg.set_value("gameplay", "enemy_highlight_color", normalize_enemy_highlight_color(enemy_highlight_color))
+	cfg.set_value("gameplay", "minimap_rotate", minimap_rotate)
+	cfg.set_value("gameplay", "minimap_size", clampf(minimap_size, 0.8, 1.25))
+	cfg.set_value("gameplay", "show_fps_counter", show_fps_counter)
+	cfg.set_value("gameplay", "minimal_hud", minimal_hud)
+	cfg.set_value("gameplay", "auto_equip_best_weapon", auto_equip_best_weapon)
 
 	cfg.set_value("network", "show_net_stats", show_net_stats)
 
@@ -360,7 +399,8 @@ func apply_audio() -> void:
 	var master_idx: int = AudioServer.get_bus_index("Master")
 	if master_idx >= 0:
 		AudioServer.set_bus_volume_db(master_idx, linear_to_db(max(0.0001, master_volume)))
-		AudioServer.set_bus_mute(master_idx, master_volume <= 0.001)
+		var unfocused_mute: bool = mute_when_unfocused and _is_desktop_display() and not _window_focused
+		AudioServer.set_bus_mute(master_idx, master_volume <= 0.001 or unfocused_mute)
 	var sfx_idx: int = AudioServer.get_bus_index("SFX")
 	if sfx_idx == -1:
 		AudioServer.add_bus()
@@ -466,6 +506,97 @@ func get_action_display_name(action: String) -> String:
 
 func get_keybind_encoded(action: String) -> String:
 	return normalize_binding(keybinds.get(action, _default_keybinds.get(action, "none")))
+
+static func normalize_enemy_highlight_color(raw: String) -> String:
+	var id: String = raw.strip_edges().to_lower()
+	for opt: Dictionary in ENEMY_HIGHLIGHT_OPTIONS:
+		if str(opt["id"]) == id:
+			return id
+	return "red"
+
+func get_enemy_highlight_color() -> Color:
+	var norm: String = normalize_enemy_highlight_color(enemy_highlight_color)
+	for opt: Dictionary in ENEMY_HIGHLIGHT_OPTIONS:
+		if str(opt["id"]) == norm:
+			return opt["color"] as Color
+	return ENEMY_HIGHLIGHT_OPTIONS[0]["color"] as Color
+
+func set_enemy_highlight_color(id: String) -> void:
+	var norm: String = normalize_enemy_highlight_color(id)
+	if enemy_highlight_color == norm:
+		return
+	enemy_highlight_color = norm
+	settings_changed.emit()
+
+func export_crosshair_code() -> String:
+	var hex: String = crosshair_color.to_html(false).to_upper()
+	var sz: int = int(roundf(clampf(crosshair_size, 0.0, 20.0)))
+	var th: int = int(roundf(clampf(crosshair_thickness, 1.0, 8.0)))
+	var gap: int = int(roundf(clampf(crosshair_gap, 0.0, 20.0)))
+	var out_flag: int = 1 if crosshair_outline else 0
+	var dot_flag: int = 1 if crosshair_center_dot else 0
+	var ds: int = int(roundf(clampf(crosshair_center_dot_size, 1.0, 6.0)))
+	var mv_flag: int = 1 if crosshair_movement_error else 0
+	var fr_flag: int = 1 if crosshair_firing_error else 0
+	var op_pct: int = int(roundf(clampf(crosshair_inner_opacity, 0.1, 1.0) * 100.0))
+	return "CH1|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d" % [hex, sz, th, gap, out_flag, dot_flag, ds, mv_flag, fr_flag, op_pct]
+
+func import_crosshair_code(code: String) -> bool:
+	var trimmed: String = code.strip_edges()
+	var parts: PackedStringArray = trimmed.split("|", true)
+	if parts.size() != 11 or parts[0] != "CH1":
+		return false
+
+	var hex: String = parts[1].strip_edges()
+	if hex.length() != 6 or not Color.html_is_valid(hex):
+		return false
+
+	if not parts[2].is_valid_float() or not parts[3].is_valid_float() or not parts[4].is_valid_float():
+		return false
+	var sz: float = parts[2].to_float()
+	var th: float = parts[3].to_float()
+	var gap: float = parts[4].to_float()
+	if is_nan(sz) or is_inf(sz) or sz < 0.0 or sz > 20.0:
+		return false
+	if is_nan(th) or is_inf(th) or th < 1.0 or th > 8.0:
+		return false
+	if is_nan(gap) or is_inf(gap) or gap < 0.0 or gap > 20.0:
+		return false
+
+	var out_s: String = parts[5]
+	var dot_s: String = parts[6]
+	if (out_s != "0" and out_s != "1") or (dot_s != "0" and dot_s != "1"):
+		return false
+
+	if not parts[7].is_valid_float():
+		return false
+	var ds: float = parts[7].to_float()
+	if is_nan(ds) or is_inf(ds) or ds < 1.0 or ds > 6.0:
+		return false
+
+	var mv_s: String = parts[8]
+	var fr_s: String = parts[9]
+	if (mv_s != "0" and mv_s != "1") or (fr_s != "0" and fr_s != "1"):
+		return false
+
+	if not parts[10].is_valid_float():
+		return false
+	var op_pct: float = parts[10].to_float()
+	if is_nan(op_pct) or is_inf(op_pct) or op_pct < 10.0 or op_pct > 100.0:
+		return false
+
+	crosshair_color = Color.html(hex)
+	crosshair_size = sz
+	crosshair_thickness = th
+	crosshair_gap = gap
+	crosshair_outline = (out_s == "1")
+	crosshair_center_dot = (dot_s == "1")
+	crosshair_center_dot_size = ds
+	crosshair_movement_error = (mv_s == "1")
+	crosshair_firing_error = (fr_s == "1")
+	crosshair_inner_opacity = clampf(op_pct / 100.0, 0.1, 1.0)
+	settings_changed.emit()
+	return true
 
 func get_keybind_label(action: String) -> String:
 	return format_binding_label(keybinds.get(action, _default_keybinds.get(action, "none")))

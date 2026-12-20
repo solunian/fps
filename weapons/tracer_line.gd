@@ -6,21 +6,28 @@ extends Node3D
 # GeometryInstance3D.transparency is ignored by Godot's Compatibility renderer).
 static var _quad_mesh: QuadMesh = null
 static var _tracer_tex: ImageTexture = null
+static var _op_tracer_tex: ImageTexture = null
 static var _smoke_tex: ImageTexture = null
 static var _mat_cache: Dictionary = {}
+
+# Neutral HDR multipliers preserve exact texture hues while blazing through Filmic tonemapping
+const DEFAULT_TRACER_COLOR: Color = Color(1.65, 1.65, 1.65)
+const SILENCED_TRACER_COLOR: Color = Color(1.38, 1.38, 1.38)
+const OP_TRACER_COLOR: Color = Color(1.85, 1.85, 1.85)
 
 static func prewarm() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	_ensure_assets()
-	_get_tracer_mat(Color(1.0, 0.94, 0.68))
+	_get_tracer_mat(DEFAULT_TRACER_COLOR, false)
+	_get_tracer_mat(OP_TRACER_COLOR, true)
 	_get_smoke_mat()
 
 static func get_warmup_materials() -> Array[Material]:
 	if DisplayServer.get_name() == "headless":
 		return []
 	prewarm()
-	return [_get_tracer_mat(Color(1.0, 0.94, 0.68)), _get_smoke_mat()]
+	return [_get_tracer_mat(DEFAULT_TRACER_COLOR, false), _get_tracer_mat(OP_TRACER_COLOR, true), _get_smoke_mat()]
 
 static func _hash2(ix: int, iy: int) -> float:
 	var n: int = ix * 374761393 + iy * 668265263
@@ -46,40 +53,73 @@ static func _ensure_assets() -> void:
 		_quad_mesh = QuadMesh.new()
 		_quad_mesh.size = Vector2(1.0, 1.0)
 	if _tracer_tex == null:
-		var w: int = 48
+		var w: int = 64
 		var h: int = 128
 		var img: Image = Image.create(w, h, false, Image.FORMAT_RGBA8)
 		for y: int in range(h):
 			# QuadMesh UV.y = 0 at +Y (bullet head), UV.y = 1 at -Y (tail)
 			var v: float = float(y) / float(h - 1)
-			# Crisp rounded spear tip + silky exponential tail taper (zero blocky edges)
+			# Crisp rounded spear tip + long glowing streak before gentle tail fade
 			var len_a: float = 1.0
-			if v < 0.055:
-				len_a = smoothstep(0.0, 0.055, v)
-			elif v > 0.16:
-				len_a = pow(clampf(1.0 - (v - 0.16) / 0.84, 0.0, 1.0), 1.65)
-			# Width tapers subtly from needle-bright head down to hairline tail
-			var taper: float = lerpf(1.0, 0.36, smoothstep(0.08, 0.96, v))
-			var tip_pinch: float = smoothstep(0.0, 0.045, v) if v < 0.045 else 1.0
-			var half_span: float = maxf(0.08, taper * (0.45 + 0.55 * tip_pinch))
+			if v < 0.035:
+				len_a = smoothstep(0.0, 0.035, v)
+			elif v > 0.34:
+				len_a = pow(clampf(1.0 - (v - 0.34) / 0.66, 0.0, 1.0), 1.30)
+			# Slight taper from head to tail while keeping the full streak bold and legible
+			var taper: float = lerpf(1.0, 0.68, smoothstep(0.12, 0.96, v))
+			var tip_pinch: float = smoothstep(0.0, 0.035, v) if v < 0.035 else 1.0
+			var half_span: float = maxf(0.28, taper * (0.64 + 0.36 * tip_pinch))
 			for x: int in range(w):
 				var u: float = float(x) / float(w - 1)
 				var d: float = (absf(u - 0.5) * 2.0) / half_span
 				if d >= 1.0:
-					img.set_pixel(x, y, Color(1.0, 0.72, 0.24, 0.0))
+					img.set_pixel(x, y, Color(1.0, 0.36, 0.0, 0.0))
 					continue
-				# Razor-hot white-gold core + tight warm amber halo
+				# Tight hot golden-yellow core inside a rich dark-yellow/amber-orange glow
 				var core: float = clampf(1.0 - smoothstep(0.0, 0.28, d), 0.0, 1.0)
-				core = core * core
-				var inner: float = pow(clampf(1.0 - d, 0.0, 1.0), 2.1)
-				var halo: float = pow(clampf(1.0 - d, 0.0, 1.0), 3.4) * 0.55
-				var head_boost: float = 1.0 + 0.35 * (1.0 - smoothstep(0.0, 0.18, v))
-				var a: float = clampf(maxf(core, maxf(inner * 0.72, halo)) * len_a, 0.0, 1.0)
+				var mid: float = clampf(1.0 - smoothstep(0.08, 0.64, d), 0.0, 1.0)
+				var halo: float = pow(clampf(1.0 - d, 0.0, 1.0), 1.85) * 0.82
+				var a: float = clampf(maxf(core, maxf(mid * 0.94, halo)) * len_a, 0.0, 1.0)
+				# Hue progression: deep orange edge -> rich dark yellow-orange body -> blazing gold core
 				var r: float = 1.0
-				var g: float = clampf(lerpf(0.66, 1.0, core * 0.85 + inner * 0.20) * head_boost, 0.0, 1.0)
-				var b: float = clampf(lerpf(0.22, 0.96, core * 0.95) * (0.9 + 0.15 * head_boost), 0.0, 1.0)
+				var g: float = lerpf(0.36, 0.68, mid)
+				g = lerpf(g, 0.90, core)
+				var b: float = lerpf(0.0, 0.05, mid)
+				b = lerpf(b, 0.22, core * core)
 				img.set_pixel(x, y, Color(r, g, b, a))
 		_tracer_tex = ImageTexture.create_from_image(img)
+	if _op_tracer_tex == null:
+		var ow: int = 64
+		var oh: int = 128
+		var oimg: Image = Image.create(ow, oh, false, Image.FORMAT_RGBA8)
+		for y: int in range(oh):
+			var v: float = float(y) / float(oh - 1)
+			var len_a: float = 1.0
+			if v < 0.03:
+				len_a = smoothstep(0.0, 0.03, v)
+			elif v > 0.42:
+				len_a = pow(clampf(1.0 - (v - 0.42) / 0.58, 0.0, 1.0), 1.15)
+			var taper: float = lerpf(1.0, 0.78, smoothstep(0.10, 0.96, v))
+			var tip_pinch: float = smoothstep(0.0, 0.03, v) if v < 0.03 else 1.0
+			var half_span: float = maxf(0.36, taper * (0.72 + 0.28 * tip_pinch))
+			for x: int in range(ow):
+				var u: float = float(x) / float(ow - 1)
+				var d: float = (absf(u - 0.5) * 2.0) / half_span
+				if d >= 1.0:
+					oimg.set_pixel(x, y, Color(0.95, 0.04, 0.04, 0.0))
+					continue
+				# Valorant Operator beam: razor-hot yellow core blazing inside a fierce crimson-red halo
+				var core: float = clampf(1.0 - smoothstep(0.0, 0.22, d), 0.0, 1.0)
+				var inner: float = clampf(1.0 - smoothstep(0.06, 0.44, d), 0.0, 1.0)
+				var red_glow: float = pow(clampf(1.0 - d, 0.0, 1.0), 1.60) * 0.90
+				var a: float = clampf(maxf(core, maxf(inner * 0.96, red_glow)) * len_a, 0.0, 1.0)
+				var r: float = lerpf(0.96, 1.0, inner)
+				var g: float = lerpf(0.04, 0.28, inner)
+				g = lerpf(g, 0.88, core * core)
+				var b: float = lerpf(0.03, 0.02, inner)
+				b = lerpf(b, 0.16, core * core)
+				oimg.set_pixel(x, y, Color(r, g, b, a))
+		_op_tracer_tex = ImageTexture.create_from_image(oimg)
 	if _smoke_tex == null:
 		var sw: int = 48
 		var sh: int = 128
@@ -96,27 +136,26 @@ static func _ensure_assets() -> void:
 				if d >= 1.0:
 					simg.set_pixel(x, y, Color(0.92, 0.93, 0.96, 0.0))
 					continue
-				var side_fade: float = pow(clampf(1.0 - d, 0.0, 1.0), 2.15)
-				var puff: float = lerpf(0.68, 1.05, _value_noise(u * 4.5, v * 15.0 + 2.1))
-				var dens: float = lerpf(1.0, 0.72, v)
+				var side_fade: float = pow(clampf(1.0 - d, 0.0, 1.0), 1.65)
+				var puff: float = lerpf(0.78, 1.12, _value_noise(u * 4.5, v * 15.0 + 2.1))
+				var dens: float = lerpf(1.0, 0.82, v)
 				var a: float = clampf(side_fade * end_fade * puff * dens, 0.0, 1.0)
-				var shade: float = lerpf(0.96, 0.85, v * 0.6 + d * 0.35)
-				simg.set_pixel(x, y, Color(shade, shade * 1.01, clampf(shade * 1.03, 0.0, 1.0), a))
+				var shade: float = lerpf(0.99, 0.90, v * 0.5 + d * 0.30)
+				simg.set_pixel(x, y, Color(shade, shade * 1.005, clampf(shade * 1.02, 0.0, 1.0), a))
 		_smoke_tex = ImageTexture.create_from_image(simg)
 
-static func _get_tracer_mat(color: Color) -> StandardMaterial3D:
-	var key: String = "t_%s" % color.to_html(false)
+static func _get_tracer_mat(color: Color, is_op: bool = false) -> StandardMaterial3D:
+	var key: String = "op_tracer" if is_op else "std_tracer"
 	if _mat_cache.has(key):
 		return _mat_cache[key] as StandardMaterial3D
 	_ensure_assets()
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.render_priority = 10
-	mat.albedo_texture = _tracer_tex
+	mat.render_priority = 11 if is_op else 10
+	mat.albedo_texture = _op_tracer_tex if is_op else _tracer_tex
 	mat.albedo_color = Color(color.r, color.g, color.b, 1.0)
 	_mat_cache[key] = mat
 	return mat
@@ -133,7 +172,7 @@ static func _get_smoke_mat() -> StandardMaterial3D:
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mat.render_priority = 8
 	mat.albedo_texture = _smoke_tex
-	mat.albedo_color = Color(0.93, 0.94, 0.96, 0.42)
+	mat.albedo_color = Color(1.06, 1.07, 1.10, 0.68)
 	_mat_cache[key] = mat
 	return mat
 
@@ -142,17 +181,18 @@ var _dir: Vector3 = Vector3.FORWARD
 var _total_dist: float = 0.0
 var _head_dist: float = 0.0
 var _tail_dist: float = 0.0
-var _head_speed: float = 340.0
-var _smoke_speed: float = 270.0
+var _head_speed: float = 260.0
+var _smoke_speed: float = 340.0
 var _mesh: MeshInstance3D
 var _mat: StandardMaterial3D
 var _is_smoke: bool = false
+var _is_op: bool = false
 var _age: float = 0.0
-var _life: float = 0.18
-var _fade_duration: float = 1.0
-var _base_alpha: float = 0.42
+var _life: float = 0.34
+var _fade_duration: float = 2.0
+var _base_alpha: float = 0.68
 
-static func spawn(parent: Node, start_pos: Vector3, end_pos: Vector3, color: Color = Color(1.0, 0.94, 0.68)) -> void:
+static func spawn(parent: Node, start_pos: Vector3, end_pos: Vector3, color: Color = DEFAULT_TRACER_COLOR, is_op: bool = false) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var dist: float = start_pos.distance_to(end_pos)
@@ -161,28 +201,29 @@ static func spawn(parent: Node, start_pos: Vector3, end_pos: Vector3, color: Col
 	_ensure_assets()
 	var node: TracerLine = TracerLine.new()
 	parent.add_child(node)
+	node._is_op = is_op
 	node._start = start_pos
 	node._total_dist = dist
 	node._dir = (end_pos - start_pos).normalized()
-	# Start visibly extended from muzzle on frame 0 so even short-range taps read crisply
-	node._head_dist = minf(dist, maxf(dist * 0.38, 4.4))
+	# Operator blasts the whole lane instantly; normal guns extend boldly from muzzle on frame 0
+	node._head_dist = dist if is_op else minf(dist, maxf(dist * 0.58, 7.5))
 	node._tail_dist = 0.0
 	node._age = 0.0
-	node._life = clampf(0.14 + dist * 0.0014, 0.14, 0.21)
+	node._life = clampf(0.48 + dist * 0.0040, 0.48, 0.74) if is_op else clampf(0.32 + dist * 0.0030, 0.32, 0.48)
 
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	mi.mesh = _quad_mesh
 	mi.layers = 1
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat: StandardMaterial3D = _get_tracer_mat(color).duplicate() as StandardMaterial3D
-	mat.albedo_color = Color(color.r, color.g, color.b, 0.96)
+	var mat: StandardMaterial3D = _get_tracer_mat(color, is_op).duplicate() as StandardMaterial3D
+	mat.albedo_color = Color(color.r, color.g, color.b, 1.0)
 	mi.material_override = mat
 	node._mesh = mi
 	node._mat = mat
 	node.add_child(mi)
-	node._update_billboard(node._tail_dist, node._head_dist, 1.0)
+	node._update_billboard(node._tail_dist, node._head_dist, 1.48 if is_op else 1.24)
 
-static func spawn_smoke_trail(parent: Node, start_pos: Vector3, end_pos: Vector3, fade_duration: float = 1.0) -> void:
+static func spawn_smoke_trail(parent: Node, start_pos: Vector3, end_pos: Vector3, fade_duration: float = 2.0) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var dist: float = start_pos.distance_to(end_pos)
@@ -196,9 +237,9 @@ static func spawn_smoke_trail(parent: Node, start_pos: Vector3, end_pos: Vector3
 	node._total_dist = dist
 	node._dir = (end_pos - start_pos).normalized()
 	node._fade_duration = maxf(0.1, fade_duration)
-	node._base_alpha = 0.42
+	node._base_alpha = 0.68
 	node._age = 0.0
-	node._head_dist = minf(dist, 3.2)
+	node._head_dist = minf(dist, 6.0)
 	node._tail_dist = 0.0
 
 	var mi: MeshInstance3D = MeshInstance3D.new()
@@ -206,12 +247,12 @@ static func spawn_smoke_trail(parent: Node, start_pos: Vector3, end_pos: Vector3
 	mi.layers = 1
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat: StandardMaterial3D = _get_smoke_mat().duplicate() as StandardMaterial3D
-	mat.albedo_color = Color(0.93, 0.94, 0.96, node._base_alpha)
+	mat.albedo_color = Color(1.06, 1.07, 1.10, node._base_alpha)
 	mi.material_override = mat
 	node._mesh = mi
 	node._mat = mat
 	node.add_child(mi)
-	node._update_billboard(0.0, node._head_dist, 0.85)
+	node._update_billboard(0.0, node._head_dist, 1.0)
 
 func _update_billboard(tail_d: float, head_d: float, width_mult: float, drift_up: float = 0.0) -> void:
 	var seg_len: float = maxf(0.22, head_d - tail_d)
@@ -231,8 +272,14 @@ func _update_billboard(tail_d: float, head_d: float, width_mult: float, drift_up
 	var axis_x: Vector3 = side.normalized()
 	var axis_y: Vector3 = _dir
 	var axis_z: Vector3 = axis_x.cross(axis_y).normalized()
-	# Tight distance-compensated width so streaks stay razor-clean without turning into thick ribbons
-	var base_w: float = clampf(0.018 + cam_dist * 0.0034, 0.022, 0.145) if not _is_smoke else clampf(0.036 + cam_dist * 0.0038, 0.044, 0.185)
+	# Distance-compensated width so orange-gold streaks and red Operator beams read boldly across any lane
+	var base_w: float
+	if _is_smoke:
+		base_w = clampf(0.056 + cam_dist * 0.0058, 0.068, 0.29)
+	elif _is_op:
+		base_w = clampf(0.066 + cam_dist * 0.0105, 0.080, 0.46)
+	else:
+		base_w = clampf(0.044 + cam_dist * 0.0068, 0.052, 0.30)
 	var w: float = base_w * width_mult
 	global_transform = Transform3D(Basis(axis_x * w, axis_y * seg_len, axis_z), mid_pos)
 
@@ -245,10 +292,10 @@ func _process(delta: float) -> void:
 			return
 		var t: float = clampf(_age / _fade_duration, 0.0, 1.0)
 		var ease_out: float = 1.0 - (1.0 - t) * (1.0 - t)
-		var width_mult: float = lerpf(0.85, 2.75, ease_out)
-		var drift_up: float = 0.18 * ease_out
-		var fade_in: float = smoothstep(0.0, 0.05, t)
-		var fade_out: float = pow(clampf(1.0 - t, 0.0, 1.0), 1.55)
+		var width_mult: float = lerpf(1.0, 3.25, ease_out)
+		var drift_up: float = 0.28 * ease_out
+		var fade_in: float = smoothstep(0.0, 0.03, t)
+		var fade_out: float = pow(clampf(1.0 - t, 0.0, 1.0), 1.35)
 		_update_billboard(0.0, _head_dist, width_mult, drift_up)
 		if _mat != null:
 			_mat.albedo_color.a = _base_alpha * fade_in * fade_out
@@ -259,11 +306,21 @@ func _process(delta: float) -> void:
 		return
 	_head_dist = minf(_total_dist, _head_dist + _head_speed * delta)
 	var t_tr: float = clampf(_age / _life, 0.0, 1.0)
-	# Crisp fast whip: brief full streak, then tail glides cleanly toward impact
-	var tail_t: float = clampf((t_tr - 0.12) / 0.88, 0.0, 1.0)
-	_tail_dist = _total_dist * pow(tail_t, 1.32) * 0.90
-	var alpha: float = 0.96 if t_tr < 0.22 else 0.96 * pow(clampf(1.0 - (t_tr - 0.22) / 0.78, 0.0, 1.0), 1.45)
-	var w_mult: float = lerpf(1.05, 0.42, t_tr)
+	if _is_op:
+		# Operator laser holds full beam across the lane before snapping cleanly away
+		var op_tail_t: float = clampf((t_tr - 0.38) / 0.62, 0.0, 1.0)
+		_tail_dist = _total_dist * pow(op_tail_t, 1.45) * 0.72
+		var op_alpha: float = 1.0 if t_tr < 0.45 else pow(clampf(1.0 - (t_tr - 0.45) / 0.55, 0.0, 1.0), 1.25)
+		var op_w: float = lerpf(1.48, 0.72, t_tr)
+		_update_billboard(_tail_dist, _head_dist, op_w)
+		if _mat != null:
+			_mat.albedo_color.a = op_alpha
+		return
+	# Punchy lingering dark-yellow/orange streak: holds bright and full, then whips cleanly toward impact
+	var tail_t: float = clampf((t_tr - 0.28) / 0.72, 0.0, 1.0)
+	_tail_dist = _total_dist * pow(tail_t, 1.38) * 0.88
+	var alpha: float = 1.0 if t_tr < 0.42 else pow(clampf(1.0 - (t_tr - 0.42) / 0.58, 0.0, 1.0), 1.22)
+	var w_mult: float = lerpf(1.24, 0.68, t_tr)
 	_update_billboard(_tail_dist, _head_dist, w_mult)
 	if _mat != null:
 		_mat.albedo_color.a = alpha

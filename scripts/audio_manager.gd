@@ -1,13 +1,17 @@
 extends Node
 
 var _streams: Dictionary = {}
+var _gun_variants: Dictionary = {}
+var _gun_rr_idx: Dictionary = {}
+var _gun_meta: Dictionary = {}
 var _pool_3d: Array[AudioStreamPlayer3D] = []
 var _pool_2d: Array[AudioStreamPlayer] = []
 var _pool_3d_idx: int = 0
 var _pool_2d_idx: int = 0
 
-const POOL_3D_SIZE: int = 24
-const POOL_2D_SIZE: int = 12
+const POOL_3D_SIZE: int = 32
+const POOL_2D_SIZE: int = 16
+const GUN_VARIANTS: int = 3
 
 func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -26,27 +30,53 @@ func _ensure_sfx_bus() -> void:
 	if sfx_idx < 0:
 		return
 	# Gentle transparent hard limiter on SFX bus so stacked gunfire, blast & chimes never clip
-	var has_limiter: bool = false
+	var lim: AudioEffectHardLimiter = null
 	for i: int in range(AudioServer.get_bus_effect_count(sfx_idx)):
-		if AudioServer.get_bus_effect(sfx_idx, i) is AudioEffectHardLimiter:
-			has_limiter = true
+		var eff: AudioEffect = AudioServer.get_bus_effect(sfx_idx, i)
+		if eff is AudioEffectHardLimiter:
+			lim = eff as AudioEffectHardLimiter
 			break
-	if not has_limiter and ClassDB.class_exists("AudioEffectHardLimiter"):
-		var lim: AudioEffectHardLimiter = AudioEffectHardLimiter.new()
-		lim.pre_gain_db = 0.0
-		lim.ceiling_db = -1.5
-		lim.release = 0.14
+	if lim == null and ClassDB.class_exists("AudioEffectHardLimiter"):
+		lim = AudioEffectHardLimiter.new()
 		AudioServer.add_bus_effect(sfx_idx, lim)
+	if lim != null:
+		lim.pre_gain_db = 0.0
+		lim.ceiling_db = -1.0
+		lim.release = 0.10
+
+const LEGACY_GUN_ALIASES: Dictionary = {
+	"shot_pistol": "shot_classic",
+	"shot_heavy_pistol": "shot_sheriff",
+	"shot_smg": "shot_stinger",
+	"shot_shotgun": "shot_bucky",
+	"shot_rifle": "shot_bulldog",
+	"shot_silenced": "shot_phantom",
+	"shot_heavy_rifle": "shot_vandal",
+	"shot_sniper": "shot_operator",
+}
 
 func _build_streams() -> void:
-	_streams["shot_pistol"] = ProceduralAudio.generate_gunshot(275.0, 27.0, 0.72, 0.19, 128.0)
-	_streams["shot_heavy_pistol"] = ProceduralAudio.generate_gunshot(188.0, 17.5, 0.78, 0.30, 88.0)
-	_streams["shot_smg"] = ProceduralAudio.generate_gunshot(355.0, 34.0, 0.70, 0.135, 148.0)
-	_streams["shot_shotgun"] = ProceduralAudio.generate_gunshot(124.0, 11.2, 0.88, 0.42, 62.0)
-	_streams["shot_rifle"] = ProceduralAudio.generate_gunshot(205.0, 19.5, 0.80, 0.24, 96.0)
-	_streams["shot_silenced"] = ProceduralAudio.generate_gunshot(315.0, 35.0, 0.54, 0.15, 112.0)
-	_streams["shot_heavy_rifle"] = ProceduralAudio.generate_gunshot(162.0, 16.0, 0.84, 0.29, 78.0)
-	_streams["shot_sniper"] = ProceduralAudio.generate_gunshot(112.0, 8.6, 0.86, 0.54, 54.0)
+	for key: String in ProceduralAudio.get_gunshot_keys():
+		if LEGACY_GUN_ALIASES.has(key):
+			continue
+		var variants: Array[AudioStream] = []
+		for v: int in range(GUN_VARIANTS):
+			var st: AudioStreamWAV = ProceduralAudio.generate_gunshot_by_key(key, v)
+			if st != null:
+				variants.append(st)
+		if not variants.is_empty():
+			_gun_variants[key] = variants
+			_gun_rr_idx[key] = 0
+			_streams[key] = variants[0]
+		_gun_meta[key] = ProceduralAudio.get_gunshot_mix_meta(key)
+	for legacy_key: String in LEGACY_GUN_ALIASES.keys():
+		var target_key: String = LEGACY_GUN_ALIASES[legacy_key]
+		if _gun_variants.has(target_key):
+			_gun_variants[legacy_key] = _gun_variants[target_key]
+			_gun_rr_idx[legacy_key] = 0
+			_streams[legacy_key] = _streams[target_key]
+		if _gun_meta.has(target_key):
+			_gun_meta[legacy_key] = _gun_meta[target_key]
 	_streams["melee"] = ProceduralAudio.generate_melee_swing()
 	_streams["melee_heavy"] = ProceduralAudio.generate_melee_heavy()
 	_streams["reload"] = ProceduralAudio.generate_reload()
@@ -97,9 +127,9 @@ func _build_pools() -> void:
 		p.bus = "SFX"
 		p.max_distance = 70.0
 		p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
-		p.unit_size = 7.5
-		p.attenuation_filter_cutoff_hz = 5200.0
-		p.attenuation_filter_db = -14.0
+		p.unit_size = 9.0
+		p.attenuation_filter_cutoff_hz = 7500.0
+		p.attenuation_filter_db = -10.0
 		add_child(p)
 		_pool_3d.append(p)
 	for _i: int in range(POOL_2D_SIZE):
@@ -108,13 +138,66 @@ func _build_pools() -> void:
 		add_child(p)
 		_pool_2d.append(p)
 
+func _pick_gun_stream(key: String) -> AudioStream:
+	if _gun_variants.has(key):
+		var variants: Array = _gun_variants[key] as Array
+		if not variants.is_empty():
+			var idx: int = int(_gun_rr_idx.get(key, 0)) % variants.size()
+			_gun_rr_idx[key] = (idx + 1) % variants.size()
+			return variants[idx] as AudioStream
+	return _streams.get(key, null) as AudioStream
+
+func play_shot_2d(key: String, volume_offset_db: float = 0.0) -> void:
+	if _pool_2d.is_empty():
+		return
+	if not _gun_meta.has(key) and not _gun_variants.has(key):
+		play_2d(key, -2.0 + volume_offset_db, randf_range(0.95, 1.05))
+		return
+	var st: AudioStream = _pick_gun_stream(key)
+	if st == null:
+		return
+	var meta: Dictionary = _gun_meta.get(key, {}) as Dictionary
+	var gain_db: float = float(meta.get("gain_2d_db", -1.5)) + volume_offset_db
+	var spread: float = maxf(0.0, float(meta.get("pitch_spread", 0.02)))
+	var p: AudioStreamPlayer = _pool_2d[_pool_2d_idx]
+	_pool_2d_idx = (_pool_2d_idx + 1) % _pool_2d.size()
+	p.stream = st
+	p.volume_db = clampf(gain_db, -48.0, 6.0)
+	p.pitch_scale = clampf(randf_range(1.0 - spread, 1.0 + spread), 0.25, 3.0)
+	p.play()
+
+func play_shot_3d(key: String, world_pos: Vector3, volume_offset_db: float = 0.0) -> void:
+	if _pool_3d.is_empty():
+		return
+	if not _gun_meta.has(key) and not _gun_variants.has(key):
+		play_3d(key, world_pos, -3.0 + volume_offset_db, randf_range(0.95, 1.05), 65.0)
+		return
+	var st: AudioStream = _pick_gun_stream(key)
+	if st == null:
+		return
+	var meta: Dictionary = _gun_meta.get(key, {}) as Dictionary
+	var gain_db: float = float(meta.get("gain_3d_db", -2.5)) + volume_offset_db
+	var max_dist: float = maxf(4.0, float(meta.get("max_dist", 75.0)))
+	var spread: float = maxf(0.0, float(meta.get("pitch_spread", 0.025)))
+	var p: AudioStreamPlayer3D = _pool_3d[_pool_3d_idx]
+	_pool_3d_idx = (_pool_3d_idx + 1) % _pool_3d.size()
+	p.stream = st
+	p.global_position = world_pos
+	p.volume_db = clampf(gain_db, -48.0, 6.0)
+	p.pitch_scale = clampf(randf_range(1.0 - spread, 1.0 + spread), 0.25, 3.0)
+	p.max_distance = max_dist
+	p.play()
+
 func play_2d(key: String, volume_db: float = 0.0, pitch: float = 1.0) -> void:
-	if _pool_2d.is_empty() or not _streams.has(key):
+	if _pool_2d.is_empty() or (not _streams.has(key) and not _gun_variants.has(key)):
+		return
+	var st: AudioStream = _pick_gun_stream(key)
+	if st == null:
 		return
 	var p: AudioStreamPlayer = _pool_2d[_pool_2d_idx]
 	_pool_2d_idx = (_pool_2d_idx + 1) % _pool_2d.size()
-	p.stream = _streams[key]
-	p.volume_db = clampf(volume_db, -48.0, 4.5)
+	p.stream = st
+	p.volume_db = clampf(volume_db, -48.0, 6.0)
 	p.pitch_scale = clampf(pitch, 0.25, 3.0)
 	p.play()
 
@@ -126,13 +209,16 @@ func play_kill_streak(streak: int) -> void:
 	play_2d(key, gain_db, 1.0)
 
 func play_3d(key: String, world_pos: Vector3, volume_db: float = 0.0, pitch: float = 1.0, max_dist: float = 70.0) -> void:
-	if _pool_3d.is_empty() or not _streams.has(key):
+	if _pool_3d.is_empty() or (not _streams.has(key) and not _gun_variants.has(key)):
+		return
+	var st: AudioStream = _pick_gun_stream(key)
+	if st == null:
 		return
 	var p: AudioStreamPlayer3D = _pool_3d[_pool_3d_idx]
 	_pool_3d_idx = (_pool_3d_idx + 1) % _pool_3d.size()
-	p.stream = _streams[key]
+	p.stream = st
 	p.global_position = world_pos
-	p.volume_db = clampf(volume_db, -48.0, 5.5)
+	p.volume_db = clampf(volume_db, -48.0, 6.0)
 	p.pitch_scale = clampf(pitch, 0.25, 3.0)
 	p.max_distance = maxf(4.0, max_dist)
 	p.play()

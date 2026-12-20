@@ -29,7 +29,6 @@ var _assets_preloaded_once: bool = false
 var _threaded_started: bool = false
 var _target_progress: float = 0.0
 var _display_progress: float = 0.0
-var _pulse_time: float = 0.0
 
 var _root: Control
 var _mode_badge_lbl: Label
@@ -59,23 +58,23 @@ class FrameDecor extends Control:
 		var h: float = size.y
 		if w < 10.0 or h < 10.0:
 			return
-		var line_col: Color = Color(0.75, 0.84, 0.94, 0.07)
-		var tick_col: Color = Color(UITheme.ACCENT_TEAL.r, UITheme.ACCENT_TEAL.g, UITheme.ACCENT_TEAL.b, 0.36)
-		var m: float = 36.0
-		# Hairline perimeter corners
-		var cl: float = 20.0
-		draw_line(Vector2(m, m), Vector2(m + cl, m), tick_col, 1.5)
-		draw_line(Vector2(m, m), Vector2(m, m + cl), tick_col, 1.5)
-		draw_line(Vector2(w - m, m), Vector2(w - m - cl, m), line_col, 1.0)
-		draw_line(Vector2(w - m, m), Vector2(w - m, m + cl), line_col, 1.0)
-		draw_line(Vector2(m, h - m), Vector2(m + cl, h - m), line_col, 1.0)
-		draw_line(Vector2(m, h - m), Vector2(m, h - m - cl), line_col, 1.0)
-		draw_line(Vector2(w - m, h - m), Vector2(w - m - cl, h - m), tick_col, 1.5)
-		draw_line(Vector2(w - m, h - m), Vector2(w - m, h - m - cl), tick_col, 1.5)
-		# Subtle horizontal framing rules behind title band
-		var cy: float = h * 0.44
-		draw_line(Vector2(m + 28.0, cy), Vector2(w * 0.27, cy), line_col, 1.0)
-		draw_line(Vector2(w * 0.73, cy), Vector2(w - m - 28.0, cy), line_col, 1.0)
+		var line_col: Color = Color(UITheme.TEXT_MAIN.r, UITheme.TEXT_MAIN.g, UITheme.TEXT_MAIN.b, 0.08)
+		var tick_col: Color = Color(UITheme.TEXT_MAIN.r, UITheme.TEXT_MAIN.g, UITheme.TEXT_MAIN.b, 0.24)
+		var m: float = 40.0
+		var cl: float = 16.0
+		# Symmetric hairline corner ticks in restrained warm chalk
+		draw_line(Vector2(m, m), Vector2(m + cl, m), tick_col, 1.0)
+		draw_line(Vector2(m, m), Vector2(m, m + cl), tick_col, 1.0)
+		draw_line(Vector2(w - m, m), Vector2(w - m - cl, m), tick_col, 1.0)
+		draw_line(Vector2(w - m, m), Vector2(w - m, m + cl), tick_col, 1.0)
+		draw_line(Vector2(m, h - m), Vector2(m + cl, h - m), tick_col, 1.0)
+		draw_line(Vector2(m, h - m), Vector2(m, h - m - cl), tick_col, 1.0)
+		draw_line(Vector2(w - m, h - m), Vector2(w - m - cl, h - m), tick_col, 1.0)
+		draw_line(Vector2(w - m, h - m), Vector2(w - m, h - m - cl), tick_col, 1.0)
+		# Quiet horizontal framing hairlines flanking the title
+		var cy: float = h * 0.45
+		draw_line(Vector2(m + 24.0, cy), Vector2(w * 0.28, cy), line_col, 1.0)
+		draw_line(Vector2(w * 0.72, cy), Vector2(w - m - 24.0, cy), line_col, 1.0)
 
 func _ready() -> void:
 	layer = 100
@@ -92,7 +91,7 @@ func _build_ui() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_root)
 
-	# Atmospheric diagonal slate-navy shader backdrop matching Main Menu
+	# Calm matte obsidian canvas with a single subtle diagonal light plane
 	var bg: ColorRect = ColorRect.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	var sh: Shader = Shader.new()
@@ -100,28 +99,13 @@ func _build_ui() -> void:
 shader_type canvas_item;
 void fragment() {
 	vec2 uv = UV;
-	vec3 dark_l = vec3(0.036, 0.052, 0.078);
-	vec3 mid = vec3(0.072, 0.102, 0.145);
-	vec3 col = mix(dark_l, mid, smoothstep(0.0, 1.0, uv.x * 0.65 + (1.0 - uv.y) * 0.55));
-	// Diagonal architectural facets
-	float band1 = smoothstep(0.0, 0.006, (uv.x * 0.72 + uv.y * 0.42) - 0.62);
-	col += vec3(0.018, 0.026, 0.040) * band1;
-	float band2 = smoothstep(0.0, 0.005, (uv.x * 0.55 - uv.y * 0.35) - 0.08);
-	col += vec3(0.010, 0.016, 0.025) * band2;
-	// Subtle coral rim top-right
-	float glow = exp(-length((uv - vec2(0.84, 0.20)) * vec2(1.1, 1.8)) * 2.5);
-	col += vec3(0.24, 0.055, 0.072) * glow;
-	// Subtle mint-teal rim bottom-left
-	float glow2 = exp(-length((uv - vec2(0.14, 0.86)) * vec2(1.15, 1.9)) * 2.8);
-	col += vec3(0.025, 0.14, 0.135) * glow2;
-	// Faint tactical grid fading softly toward center
-	float gx = smoothstep(0.980, 1.0, fract(uv.x * 24.0));
-	float gy = smoothstep(0.980, 1.0, fract(uv.y * 14.0));
-	float edge_mask = smoothstep(0.18, 0.62, length(uv - vec2(0.5, 0.46)));
-	col += vec3(0.036, 0.056, 0.078) * max(gx, gy) * (0.28 + 0.32 * edge_mask);
-	// Soft vignette
-	float vig = smoothstep(0.35, 1.08, length((uv - vec2(0.5, 0.5)) * vec2(1.35, 1.25)));
-	col *= mix(1.0, 0.72, vig);
+	vec3 obsidian = vec3(0.043, 0.051, 0.063);
+	vec3 carbon = vec3(0.067, 0.078, 0.098);
+	vec3 col = mix(obsidian, carbon, smoothstep(0.0, 1.0, uv.x * 0.55 + (1.0 - uv.y) * 0.45));
+	float plane = smoothstep(-0.10, 0.30, (uv.x * 0.68 + uv.y * 0.36) - 0.64);
+	col += vec3(0.012, 0.015, 0.020) * plane;
+	float vig = smoothstep(0.42, 1.15, length((uv - vec2(0.5, 0.5)) * vec2(1.25, 1.15)));
+	col *= mix(1.0, 0.76, vig);
 	COLOR = vec4(col, 1.0);
 }
 """
@@ -130,110 +114,58 @@ void fragment() {
 	bg.material = bg_mat
 	_root.add_child(bg)
 
-	# Geometric hairline frame overlay
+	# Restrained hairline corner ticks & title framing lines
 	var decor: FrameDecor = FrameDecor.new()
 	decor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.add_child(decor)
 
-	# Crisp top hairline & left accent stripe
-	var top_band: ColorRect = ColorRect.new()
-	top_band.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top_band.offset_bottom = 3
-	top_band.color = UITheme.ACCENT
-	_root.add_child(top_band)
-
-	var left_stripe: ColorRect = ColorRect.new()
-	left_stripe.set_anchors_preset(Control.PRESET_LEFT_WIDE)
-	left_stripe.offset_right = 5
-	left_stripe.color = UITheme.ACCENT
-	_root.add_child(left_stripe)
-
-	# Centered match header
+	# Centered match header (zero boxed pill badges, zero fuzzy shadows)
 	var center_vb: VBoxContainer = VBoxContainer.new()
 	center_vb.set_anchors_preset(Control.PRESET_CENTER)
 	center_vb.offset_left = -360
 	center_vb.offset_right = 360
-	center_vb.offset_top = -124
-	center_vb.offset_bottom = 52
+	center_vb.offset_top = -112
+	center_vb.offset_bottom = 54
 	center_vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	center_vb.add_theme_constant_override("separation", 10)
 	_root.add_child(center_vb)
 
-	var pill_row: HBoxContainer = HBoxContainer.new()
-	pill_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	var badge: PanelContainer = PanelContainer.new()
-	var bs: StyleBoxFlat = UITheme.panel_style(
-		Color(UITheme.ACCENT_TEAL.r, UITheme.ACCENT_TEAL.g, UITheme.ACCENT_TEAL.b, 0.14),
-		Color(UITheme.ACCENT_TEAL.r, UITheme.ACCENT_TEAL.g, UITheme.ACCENT_TEAL.b, 0.55),
-		3, 1, 12, 3
-	)
-	badge.add_theme_stylebox_override("panel", bs)
-	_mode_badge_lbl = UITheme.make_label("MATCH", 11, UITheme.ACCENT_TEAL, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_BOLD, 2)
-	badge.add_child(_mode_badge_lbl)
-	pill_row.add_child(badge)
-	center_vb.add_child(pill_row)
+	_mode_badge_lbl = UITheme.make_label("MATCH", 11, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_BOLD, 4)
+	center_vb.add_child(_mode_badge_lbl)
 
-	_title_lbl = UITheme.make_label("ASCENT", 78, UITheme.TEXT_MAIN, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.DISPLAY, 5)
-	_title_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.45))
-	_title_lbl.add_theme_constant_override("shadow_offset_x", 0)
-	_title_lbl.add_theme_constant_override("shadow_offset_y", 4)
+	_title_lbl = UITheme.make_label("ASCENT", 84, UITheme.TEXT_MAIN, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.DISPLAY, 6)
 	center_vb.add_child(_title_lbl)
 
 	var bar_row: HBoxContainer = HBoxContainer.new()
 	bar_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	bar_row.add_theme_constant_override("separation", 6)
-	var b_left: ColorRect = ColorRect.new()
-	b_left.custom_minimum_size = Vector2(22, 2)
-	b_left.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	b_left.color = Color(UITheme.ACCENT_TEAL.r, UITheme.ACCENT_TEAL.g, UITheme.ACCENT_TEAL.b, 0.65)
 	_accent_bar = ColorRect.new()
-	_accent_bar.custom_minimum_size = Vector2(76, 3)
+	_accent_bar.custom_minimum_size = Vector2(48, 2)
 	_accent_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_accent_bar.color = UITheme.ACCENT
-	var b_right: ColorRect = ColorRect.new()
-	b_right.custom_minimum_size = Vector2(22, 2)
-	b_right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	b_right.color = Color(UITheme.ACCENT_TEAL.r, UITheme.ACCENT_TEAL.g, UITheme.ACCENT_TEAL.b, 0.65)
-	bar_row.add_child(b_left)
 	bar_row.add_child(_accent_bar)
-	bar_row.add_child(b_right)
 	center_vb.add_child(bar_row)
 
-	_subtitle_lbl = UITheme.make_label("PREPARING MATCH  •  PRELOADING ASSETS", 12, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_SEMI, 2)
+	_subtitle_lbl = UITheme.make_label("LOADING MATCH", 11, UITheme.TEXT_DIM, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_SEMI, 3)
 	center_vb.add_child(_subtitle_lbl)
 
-	# Bottom progress dock inside sleek translucent card strip
+	# Open bottom progress dock with razor-thin 2px progress bar (no nested card)
 	var dock: MarginContainer = MarginContainer.new()
 	dock.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	dock.offset_top = -126
-	dock.add_theme_constant_override("margin_left", 68)
-	dock.add_theme_constant_override("margin_right", 68)
-	dock.add_theme_constant_override("margin_bottom", 46)
+	dock.offset_top = -108
+	dock.add_theme_constant_override("margin_left", 72)
+	dock.add_theme_constant_override("margin_right", 72)
+	dock.add_theme_constant_override("margin_bottom", 48)
 	_root.add_child(dock)
-
-	var dock_card: PanelContainer = PanelContainer.new()
-	dock_card.add_theme_stylebox_override("panel", UITheme.panel_style(
-		Color(0.055, 0.080, 0.118, 0.68),
-		Color(0.32, 0.42, 0.54, 0.28),
-		4, 1, 20, 14
-	))
-	dock.add_child(dock_card)
 
 	var dock_vb: VBoxContainer = VBoxContainer.new()
 	dock_vb.add_theme_constant_override("separation", 10)
-	dock_card.add_child(dock_vb)
+	dock.add_child(dock_vb)
 
 	var info_hb: HBoxContainer = HBoxContainer.new()
 	info_hb.add_theme_constant_override("separation", 12)
 	dock_vb.add_child(info_hb)
 
-	var dot: ColorRect = ColorRect.new()
-	dot.custom_minimum_size = Vector2(6, 6)
-	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	dot.color = UITheme.ACCENT_TEAL
-	info_hb.add_child(dot)
-
-	_status_lbl = UITheme.make_label("Initializing...", 13, UITheme.TEXT_MAIN, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.BODY_MEDIUM)
+	_status_lbl = UITheme.make_label("Initializing...", 12, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.BODY_MEDIUM)
 	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_hb.add_child(_status_lbl)
 
@@ -241,15 +173,11 @@ void fragment() {
 	info_hb.add_child(_pct_lbl)
 
 	_bar_track = Control.new()
-	_bar_track.custom_minimum_size = Vector2(0, 6)
+	_bar_track.custom_minimum_size = Vector2(0, 2)
 	_bar_track.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var track_bg: Panel = Panel.new()
+	var track_bg: ColorRect = ColorRect.new()
 	track_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	track_bg.add_theme_stylebox_override("panel", UITheme.panel_style(
-		Color(0.09, 0.125, 0.175, 0.92),
-		Color(0.30, 0.39, 0.50, 0.34),
-		2, 1, 0, 0
-	))
+	track_bg.color = Color(UITheme.TEXT_MAIN.r, UITheme.TEXT_MAIN.g, UITheme.TEXT_MAIN.b, 0.14)
 	_bar_track.add_child(track_bg)
 
 	_bar_fill = ColorRect.new()
@@ -257,9 +185,6 @@ void fragment() {
 	_bar_fill.anchor_top = 0.0
 	_bar_fill.anchor_bottom = 1.0
 	_bar_fill.anchor_right = 0.0
-	_bar_fill.offset_top = 1
-	_bar_fill.offset_bottom = -1
-	_bar_fill.offset_left = 1
 	_bar_fill.color = UITheme.ACCENT
 	_bar_track.add_child(_bar_fill)
 
@@ -268,11 +193,11 @@ void fragment() {
 	_bar_tip.anchor_right = 0.0
 	_bar_tip.anchor_top = 0.0
 	_bar_tip.anchor_bottom = 1.0
-	_bar_tip.offset_left = -3
-	_bar_tip.offset_right = 2
+	_bar_tip.offset_left = -2
+	_bar_tip.offset_right = 1
 	_bar_tip.offset_top = -1
 	_bar_tip.offset_bottom = 1
-	_bar_tip.color = Color(1.0, 0.88, 0.82, 0.95)
+	_bar_tip.color = UITheme.TEXT_MAIN
 	_bar_track.add_child(_bar_tip)
 
 	dock_vb.add_child(_bar_track)
@@ -298,14 +223,13 @@ func load_scene(scene_path: String) -> void:
 	_threaded_started = false
 	_target_progress = 0.02
 	_display_progress = 0.02
-	_pulse_time = 0.0
 
 	var map_disp: String = MapRegistry.get_map_display_name(GameState.map_name).to_upper()
 	var mode_disp: String = GameEnums.mode_name(GameState.game_mode).to_upper()
 	if _mode_badge_lbl != null:
 		_mode_badge_lbl.text = mode_disp
 	_title_lbl.text = map_disp
-	_subtitle_lbl.text = "DEPLOYING  •  PRELOADING TACTICAL ASSETS"
+	_subtitle_lbl.text = "PRELOADING ASSETS"
 	_set_status("Starting preload...", 0.02)
 
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
@@ -323,22 +247,19 @@ func _set_status(text: String, progress: float) -> void:
 	_target_progress = maxf(_target_progress, clampf(progress, 0.0, 1.0))
 
 func _process(delta: float) -> void:
-	_pulse_time += delta
 	_display_progress = lerpf(_display_progress, _target_progress, clampf(delta * 14.0, 0.0, 1.0))
 	if absf(_target_progress - _display_progress) < 0.005:
 		_display_progress = _target_progress
 	var p: float = clampf(_display_progress, 0.0, 1.0)
 	if _bar_fill != null:
 		_bar_fill.anchor_right = p
-		_bar_fill.color = UITheme.ACCENT.lerp(UITheme.ACCENT_TEAL, smoothstep(0.65, 1.0, p))
+		_bar_fill.color = UITheme.ACCENT.lerp(UITheme.ACCENT_TEAL, smoothstep(0.80, 1.0, p))
 	if _bar_tip != null:
 		_bar_tip.anchor_left = p
 		_bar_tip.anchor_right = p
 		_bar_tip.visible = p > 0.015 and p < 0.995
 	if _pct_lbl != null:
 		_pct_lbl.text = "%d%%" % int(roundf(p * 100.0))
-	if _accent_bar != null:
-		_accent_bar.modulate.a = 0.72 + 0.28 * sin(_pulse_time * 4.2)
 
 	match _stage:
 		LoadStage.INIT:

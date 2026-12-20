@@ -87,7 +87,7 @@ func _draw() -> void:
 	if size.x < 4.0 or size.y < 4.0:
 		return
 	var c: Color = tint
-	var dark: Color = Color(0.045, 0.068, 0.102, c.a * 0.90)
+	var dark: Color = Color(0.040, 0.046, 0.056, c.a * 0.92)
 	var hi: Color = Color(c.r, c.g, c.b, c.a * 0.58)
 	var mid: Color = Color(c.r, c.g, c.b, c.a * 0.80)
 	var acc: Color = accent_tint if accent_tint.a > 0.01 else c

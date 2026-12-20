@@ -32,21 +32,43 @@ const WEAPON_PATHS: Array[String] = [
 
 static var _cache: Dictionary = {}
 static var _ordered: Array[WeaponResource] = []
+static var _id_to_net_idx: Dictionary = {}
+static var _net_idx_to_id: Array[String] = [""] # 0 = empty/none
 
 static func ensure_loaded() -> void:
 	if not _cache.is_empty():
 		return
+	var ids: Array[String] = []
 	for p: String in WEAPON_PATHS:
 		if ResourceLoader.exists(p):
 			var res: WeaponResource = load(p) as WeaponResource
 			if res != null:
 				_cache[res.id] = res
 				_ordered.append(res)
+				ids.append(res.id)
+	ids.sort()
+	_id_to_net_idx.clear()
+	_net_idx_to_id = [""]
+	for wid: String in ids:
+		_id_to_net_idx[wid] = _net_idx_to_id.size()
+		_net_idx_to_id.append(wid)
 
 static func reload_all() -> void:
 	_cache.clear()
 	_ordered.clear()
+	_id_to_net_idx.clear()
+	_net_idx_to_id = [""]
 	ensure_loaded()
+
+static func get_weapon_net_index(weapon_id: String) -> int:
+	ensure_loaded()
+	return int(_id_to_net_idx.get(weapon_id, 0))
+
+static func get_weapon_id_by_net_index(idx: int) -> String:
+	ensure_loaded()
+	if idx <= 0 or idx >= _net_idx_to_id.size():
+		return ""
+	return _net_idx_to_id[idx]
 
 static func get_weapon(weapon_id: String) -> WeaponResource:
 	ensure_loaded()

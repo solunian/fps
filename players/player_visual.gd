@@ -24,6 +24,8 @@ var _contact_shadow: MeshInstance3D
 var _accent_mat: StandardMaterial3D
 var _trim_glow_mat: StandardMaterial3D
 var _team_id: int = GameEnums.Team.ATTACKERS
+var _is_enemy_highlight: bool = false
+var _highlight_meshes: Array[MeshInstance3D] = []
 
 # Shared cached materials across all characters for minimal GPU state switches
 static var _jacket_mat: StandardMaterial3D = null
@@ -35,8 +37,79 @@ static var _visor_mat: StandardMaterial3D = null
 static var _metal_mat: StandardMaterial3D = null
 static var _flash_mat: StandardMaterial3D = null
 static var _shadow_mat: StandardMaterial3D = null
+static var _enemy_accent_mat: StandardMaterial3D = null
+static var _enemy_glow_mat: StandardMaterial3D = null
+static var _enemy_overlay_mat: ShaderMaterial = null
+static var _enemy_outline_core_mat: ShaderMaterial = null
+static var _enemy_outline_halo_mat: ShaderMaterial = null
+static var _settings_connected: bool = false
 static var _team_accent_cache: Dictionary = {}
 static var _team_glow_cache: Dictionary = {}
+
+# Pass 1: Inner luminous Fresnel rim along the character's edges
+const ENEMY_RIM_SHADER_CODE: String = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_back;
+
+uniform vec4 rim_color : source_color = vec4(1.0, 0.24, 0.24, 1.0);
+uniform float rim_power : hint_range(0.5, 6.0) = 1.65;
+uniform float rim_strength : hint_range(0.0, 3.0) = 1.15;
+
+void fragment() {
+	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+	float fres = pow(1.0 - ndv, rim_power);
+	// Slight boost on grazing silhouettes plus subtle overall edge warmth
+	float edge = smoothstep(0.18, 0.92, fres);
+	ALBEDO = rim_color.rgb * (edge * rim_strength);
+	ALPHA = clamp(edge * rim_color.a, 0.0, 1.0);
+}
+"""
+
+# Pass 2: Crisp glowing core silhouette outline (watertight inverted-hull extrusion)
+# Pass 3: Softer wider additive bloom halo radiating outside the core outline
+const ENEMY_OUTLINE_SHADER_CODE: String = """
+shader_type spatial;
+render_mode unshaded, cull_front, depth_draw_never;
+
+uniform vec4 outline_color : source_color = vec4(1.0, 0.24, 0.24, 1.0);
+uniform float outline_width : hint_range(0.0, 0.08) = 0.015;
+uniform float glow_intensity : hint_range(0.5, 4.0) = 1.35;
+uniform float alpha_strength : hint_range(0.0, 1.0) = 0.95;
+
+void vertex() {
+	vec3 radial = length(VERTEX) > 0.0001 ? normalize(VERTEX) : NORMAL;
+	vec3 push_dir = normalize(mix(NORMAL, radial, 0.65));
+	VERTEX += push_dir * outline_width;
+}
+
+void fragment() {
+	ALBEDO = outline_color.rgb * glow_intensity;
+	ALPHA = alpha_strength;
+}
+"""
+
+const ENEMY_HALO_SHADER_CODE: String = """
+shader_type spatial;
+render_mode unshaded, cull_front, depth_draw_never, blend_add;
+
+uniform vec4 outline_color : source_color = vec4(1.0, 0.24, 0.24, 1.0);
+uniform float outline_width : hint_range(0.0, 0.12) = 0.036;
+uniform float glow_intensity : hint_range(0.2, 4.0) = 0.95;
+uniform float alpha_strength : hint_range(0.0, 1.0) = 0.42;
+
+void vertex() {
+	vec3 radial = length(VERTEX) > 0.0001 ? normalize(VERTEX) : NORMAL;
+	vec3 push_dir = normalize(mix(NORMAL, radial, 0.65));
+	VERTEX += push_dir * outline_width;
+}
+
+void fragment() {
+	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
+	float falloff = smoothstep(0.0, 0.65, ndv);
+	ALBEDO = outline_color.rgb * glow_intensity;
+	ALPHA = alpha_strength * (0.45 + 0.55 * falloff);
+}
+"""
 
 static func prewarm() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -51,7 +124,7 @@ static func get_warmup_materials() -> Array[Material]:
 	if DisplayServer.get_name() == "headless":
 		return []
 	prewarm()
-	var out: Array[Material] = [_jacket_mat, _pants_mat, _gear_mat, _boot_mat, _skin_mat, _visor_mat, _metal_mat, _flash_mat, _shadow_mat]
+	var out: Array[Material] = [_jacket_mat, _pants_mat, _gear_mat, _boot_mat, _skin_mat, _visor_mat, _metal_mat, _flash_mat, _shadow_mat, _enemy_accent_mat, _enemy_glow_mat, _enemy_overlay_mat, _enemy_outline_core_mat, _enemy_outline_halo_mat]
 	for v: Variant in _team_accent_cache.values():
 		out.append(v as Material)
 	for v: Variant in _team_glow_cache.values():
@@ -123,6 +196,73 @@ static func _ensure_shared_mats() -> void:
 	_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_shadow_mat.albedo_texture = ProceduralTextures.get_contact_shadow_texture()
 	_shadow_mat.cull_mode = BaseMaterial3D.CULL_BACK
+
+	var hl_col: Color = _get_configured_enemy_color()
+	_enemy_accent_mat = _mk(hl_col, 0.40, 0.18)
+	_enemy_glow_mat = StandardMaterial3D.new()
+	_enemy_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_enemy_glow_mat.albedo_color = hl_col.lightened(0.28)
+
+	var rim_sh: Shader = Shader.new()
+	rim_sh.code = ENEMY_RIM_SHADER_CODE
+	_enemy_overlay_mat = ShaderMaterial.new()
+	_enemy_overlay_mat.shader = rim_sh
+	_enemy_overlay_mat.set_shader_parameter("rim_color", hl_col)
+
+	var outline_sh: Shader = Shader.new()
+	outline_sh.code = ENEMY_OUTLINE_SHADER_CODE
+	_enemy_outline_core_mat = ShaderMaterial.new()
+	_enemy_outline_core_mat.shader = outline_sh
+	_enemy_outline_core_mat.set_shader_parameter("outline_color", hl_col)
+	_enemy_outline_core_mat.set_shader_parameter("outline_width", 0.015)
+	_enemy_outline_core_mat.set_shader_parameter("glow_intensity", 1.35)
+	_enemy_outline_core_mat.set_shader_parameter("alpha_strength", 0.95)
+
+	var halo_sh: Shader = Shader.new()
+	halo_sh.code = ENEMY_HALO_SHADER_CODE
+	_enemy_outline_halo_mat = ShaderMaterial.new()
+	_enemy_outline_halo_mat.shader = halo_sh
+	_enemy_outline_halo_mat.set_shader_parameter("outline_color", hl_col)
+	_enemy_outline_halo_mat.set_shader_parameter("outline_width", 0.036)
+	_enemy_outline_halo_mat.set_shader_parameter("glow_intensity", 0.95)
+	_enemy_outline_halo_mat.set_shader_parameter("alpha_strength", 0.42)
+
+	# Chain passes: inner Fresnel rim -> crisp glowing core outline -> soft outer bloom halo
+	_enemy_outline_core_mat.next_pass = _enemy_outline_halo_mat
+	_enemy_overlay_mat.next_pass = _enemy_outline_core_mat
+	_ensure_settings_listener()
+
+static func _get_configured_enemy_color() -> Color:
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	if tree != null and tree.root != null and tree.root.has_node("SettingsManager"):
+		var sm: Node = tree.root.get_node("SettingsManager")
+		if sm.has_method("get_enemy_highlight_color"):
+			return sm.call("get_enemy_highlight_color") as Color
+	return Color(1.0, 0.24, 0.24, 1.0)
+
+static func _ensure_settings_listener() -> void:
+	if _settings_connected:
+		return
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	if tree != null and tree.root != null and tree.root.has_node("SettingsManager"):
+		var sm: Node = tree.root.get_node("SettingsManager")
+		if sm.has_signal("settings_changed"):
+			_settings_connected = true
+			sm.connect("settings_changed", Callable(PlayerVisual, "refresh_enemy_highlight_color"))
+
+static func refresh_enemy_highlight_color() -> void:
+	if _enemy_accent_mat == null:
+		return
+	var hl_col: Color = _get_configured_enemy_color()
+	_enemy_accent_mat.albedo_color = hl_col
+	if _enemy_glow_mat != null:
+		_enemy_glow_mat.albedo_color = hl_col.lightened(0.28)
+	if _enemy_overlay_mat != null:
+		_enemy_overlay_mat.set_shader_parameter("rim_color", hl_col)
+	if _enemy_outline_core_mat != null:
+		_enemy_outline_core_mat.set_shader_parameter("outline_color", hl_col)
+	if _enemy_outline_halo_mat != null:
+		_enemy_outline_halo_mat.set_shader_parameter("outline_color", hl_col)
 
 static func _mk(col: Color, rough: float, metal: float) -> StandardMaterial3D:
 	var m: StandardMaterial3D = StandardMaterial3D.new()
@@ -343,6 +483,10 @@ func _build_model() -> void:
 	_overhead_marker.visible = false
 	add_child(_overhead_marker)
 
+	_highlight_meshes.clear()
+	_collect_highlight_meshes(_body_root)
+	_apply_team_or_enemy_materials()
+
 func _build_leg(hip_pos: Vector3, side: float) -> Dictionary:
 	var hip: Node3D = Node3D.new()
 	hip.position = hip_pos
@@ -378,18 +522,39 @@ func _build_arm(shoulder_pos: Vector3) -> Dictionary:
 	_box_part(elbow, Vector3(0.066, 0.084, 0.078), Vector3(0.0, -0.28, -0.01), _boot_mat)
 	return {"shoulder": shoulder, "elbow": elbow}
 
-func set_team(team: int) -> void:
-	_team_id = team
-	team_color = GameEnums.team_color(team)
+func _collect_highlight_meshes(n: Node) -> void:
+	if n == null or n == _weapon_anchor or n == _muzzle_flash or n == _overhead_marker:
+		return
+	if n is MeshInstance3D:
+		_highlight_meshes.append(n as MeshInstance3D)
+	for c: Node in n.get_children():
+		_collect_highlight_meshes(c)
+
+func _apply_team_or_enemy_materials() -> void:
 	_ensure_shared_mats()
-	var new_acc: StandardMaterial3D = _get_team_accent(team, team_color)
-	var new_glow: StandardMaterial3D = _get_team_glow(team, team_color)
+	var new_acc: StandardMaterial3D = _enemy_accent_mat if _is_enemy_highlight else _get_team_accent(_team_id, team_color)
+	var new_glow: StandardMaterial3D = _enemy_glow_mat if _is_enemy_highlight else _get_team_glow(_team_id, team_color)
 	if _accent_mat != null and _body_root != null and new_acc != _accent_mat:
 		_swap_mat(_body_root, _accent_mat, new_acc)
 	if _trim_glow_mat != null and _body_root != null and new_glow != _trim_glow_mat:
 		_swap_mat(_body_root, _trim_glow_mat, new_glow)
 	_accent_mat = new_acc
 	_trim_glow_mat = new_glow
+	var overlay: Material = _enemy_overlay_mat if (_is_enemy_highlight and not _is_dead) else null
+	for mi: MeshInstance3D in _highlight_meshes:
+		if is_instance_valid(mi):
+			mi.material_overlay = overlay
+
+func set_enemy_highlight(active: bool) -> void:
+	if _is_enemy_highlight == active:
+		return
+	_is_enemy_highlight = active
+	_apply_team_or_enemy_materials()
+
+func set_team(team: int) -> void:
+	_team_id = team
+	team_color = GameEnums.team_color(team)
+	_apply_team_or_enemy_materials()
 
 func _swap_mat(n: Node, old_m: Material, new_m: Material) -> void:
 	if n is MeshInstance3D:
@@ -468,8 +633,12 @@ func set_dead(dead: bool, impulse_dir: Vector3 = Vector3.ZERO, move_vel: Vector3
 			_overhead_marker.visible = false
 		if _muzzle_flash != null:
 			_muzzle_flash.visible = false
+		for mi: MeshInstance3D in _highlight_meshes:
+			if is_instance_valid(mi):
+				mi.material_overlay = null
 		_start_death_fall(impulse_dir, move_vel, impulse_strength, is_headshot)
 	else:
+		_apply_team_or_enemy_materials()
 		_death_active = false
 		_death_vel = Vector3.ZERO
 		_death_angle = 0.0

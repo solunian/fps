@@ -20,13 +20,23 @@ var stats: Dictionary = {} # peer_id -> {"k": int, "d": int, "a": int}
 var assists_ledger: Dictionary = {} # victim_id -> Array[int] (attackers who damaged this round)
 
 # Server/Client runtime
+const SNAPSHOT_TICK_STRIDE: int = 1 # 1 = 60 Hz compact binary snapshots; 2 = 30 Hz
+const REDUNDANT_INPUT_COUNT: int = 6 # Survives up to 5 consecutive dropped Wi-Fi packets (~85B total)
+
 var _server_time: float = 0.0
+var _local_mono_time: float = 0.0
 var _render_server_time: float = 0.0
+var _target_srv_offset: float = 0.0
 var _last_snapshot_srv_time: float = -1.0
+var _last_snap_arrival_usec: int = 0
+var _snap_arrival_jitter_s: float = 0.0
 var _has_snapshot_clock: bool = false
-var _snap_accum: float = 0.0
+var _phys_tick: int = 0
 var _next_drop_id: int = 1
 var _local_seq: int = 0
+var _local_shot_seq: int = 0
+var _recent_client_shots: Array[Dictionary] = [] # Last 3 redundant shots for unreliable Wi-Fi delivery
+var _server_seen_shot_seqs: Dictionary = {} # peer_id -> {"max": int, "seen": Dictionary}
 var _pending_server_inputs: Dictionary = {} # peer_id -> Array[Dictionary]
 var _last_client_seq: Dictionary = {} # peer_id -> int
 var _last_client_input: Dictionary = {} # peer_id -> Dictionary
@@ -83,6 +93,7 @@ var _active_blast: bool = false
 var _blast_pos: Vector3 = Vector3.ZERO
 var _blast_elapsed: float = 0.0
 var _blast_killed_ids: Dictionary = {}
+var _muted_by_focus: bool = false
 
 func _ready() -> void:
 	_entities_root = Node3D.new()
@@ -118,6 +129,12 @@ func _ready() -> void:
 	_sync_input_and_mouse()
 
 func _exit_tree() -> void:
+	if AudioServer.get_bus_count() > 0:
+		var keep_muted: bool = SettingsManager != null and SettingsManager.master_volume <= 0.001
+		AudioServer.set_bus_mute(0, keep_muted)
+	_muted_by_focus = false
+	if SettingsManager != null and SettingsManager.settings_changed.is_connected(_on_settings_changed):
+		SettingsManager.settings_changed.disconnect(_on_settings_changed)
 	NetworkManager.notify_game_world_exiting()
 
 func _on_peer_game_world_ready(pid: int) -> void:
@@ -352,6 +369,31 @@ func _setup_hud() -> void:
 	hud.return_to_lobby_requested.connect(_on_return_to_lobby)
 	hud.quit_to_menu_requested.connect(_on_quit_to_menu)
 	hud.rematch_requested.connect(_on_rematch_pressed)
+	if SettingsManager != null and not SettingsManager.settings_changed.is_connected(_on_settings_changed):
+		SettingsManager.settings_changed.connect(_on_settings_changed)
+
+func _get_setting_bool(prop_name: String, default_val: bool) -> bool:
+	if SettingsManager == null:
+		return default_val
+	var v: Variant = SettingsManager.get(prop_name)
+	if v == null:
+		return default_val
+	return bool(v)
+
+func _on_settings_changed() -> void:
+	if _muted_by_focus and not _get_setting_bool("mute_when_unfocused", false):
+		if AudioServer.get_bus_count() > 0:
+			AudioServer.set_bus_mute(0, SettingsManager.master_volume <= 0.001)
+		_muted_by_focus = false
+	if hud == null:
+		return
+	_update_hud_frame()
+	if hud.minimap != null:
+		hud.minimap.queue_redraw()
+	if hud.crosshair != null:
+		hud.crosshair.queue_redraw()
+	if hud.net_stats != null:
+		hud.net_stats.visible = SettingsManager.show_net_stats
 
 func _setup_players() -> void:
 	if GameState.is_offline_practice:
@@ -431,6 +473,7 @@ func _on_peer_left(pid: int) -> void:
 	_last_client_seq.erase(pid)
 	_last_client_input.erase(pid)
 	_client_starve_ticks.erase(pid)
+	_server_seen_shot_seqs.erase(pid)
 	_dm_respawn_timers.erase(pid)
 	assists_ledger.erase(pid)
 	stats.erase(pid)
@@ -485,7 +528,15 @@ func _set_mouse_captured(captured: bool) -> void:
 				lp.arm_mouse_button_release_guard()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		if not GameState.is_dedicated_server and _get_setting_bool("mute_when_unfocused", false) and AudioServer.get_bus_count() > 0:
+			AudioServer.set_bus_mute(0, true)
+			_muted_by_focus = true
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		if _muted_by_focus and AudioServer.get_bus_count() > 0:
+			var keep_muted: bool = SettingsManager != null and SettingsManager.master_volume <= 0.001
+			AudioServer.set_bus_mute(0, keep_muted)
+			_muted_by_focus = false
 		if is_inside_tree() and not _is_ui_blocking_mouse():
 			_sync_input_and_mouse()
 
@@ -589,6 +640,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_trigger_local_ping()
 			elif GameState.is_offline_practice and kev_code == KEY_V:
 				respawn_local_practice()
+			elif GameState.is_offline_practice and kev_code == KEY_F5:
+				reset_local_practice_stats()
 			elif event.is_action_pressed("toggle_netstats"):
 				SettingsManager.show_net_stats = not SettingsManager.show_net_stats
 				SettingsManager.save_settings()
@@ -596,6 +649,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_scoreboard_open = true
 		elif GameState.is_offline_practice and kev_code == KEY_V and not _is_ui_blocking_mouse():
 			respawn_local_practice()
+		elif GameState.is_offline_practice and kev_code == KEY_F5 and not _is_ui_blocking_mouse():
+			reset_local_practice_stats()
 		elif event.is_action_pressed("toggle_netstats"):
 			SettingsManager.show_net_stats = not SettingsManager.show_net_stats
 			SettingsManager.save_settings()
@@ -648,6 +703,18 @@ func respawn_local_practice() -> void:
 	if hud != null:
 		hud.set_damage_report(false, "")
 		hud.show_banner("RESPAWNED", 1.1, UITheme.ACCENT_TEAL)
+
+func reset_local_practice_stats() -> void:
+	if not GameState.is_offline_practice:
+		return
+	_practice_shots = 0
+	_practice_hits = 0
+	_practice_hs = 0
+	_practice_last_dmg = 0.0
+	_round_kill_streak.erase(1)
+	respawn_local_practice()
+	if hud != null:
+		hud.show_banner("STATS RESET", 1.2, UITheme.ACCENT_TEAL)
 
 func _toggle_buy_menu() -> void:
 	if _buy_open:
@@ -724,6 +791,8 @@ func _on_rematch_pressed() -> void:
 	_scoreboard_open = false
 	_dm_respawn_timers.clear()
 	_round_kill_streak.clear()
+	_recent_client_shots.clear()
+	_server_seen_shot_seqs.clear()
 	assists_ledger.clear()
 	_local_death_report = ""
 	_reset_gear_next_round = false
@@ -757,18 +826,60 @@ func _on_rematch_pressed() -> void:
 		_rpc_ready_peers(&"_rpc_match_restart")
 	_sync_input_and_mouse()
 
-# === FIXED 60HZ SIMULATION LOOP ===
+# === RENDER-FRAME INTERPOLATION & FIXED 60HZ SIMULATION LOOP ===
+
+func _process(delta: float) -> void:
+	_local_mono_time += delta
+	if NetworkManager.is_server() or not _has_snapshot_clock:
+		return
+
+	# Adaptive jitter buffer delay: tight (~44ms) on wired LAN, wider automatically on spiky Wi-Fi.
+	var expected_snap_dt: float = float(SNAPSHOT_TICK_STRIDE) / 60.0
+	var enet_jit_s: float = NetworkManager.diagnostics.jitter_ms * 0.001
+	var jit_s: float = maxf(enet_jit_s, _snap_arrival_jitter_s)
+	var loss_pct: float = NetworkManager.diagnostics.packet_loss_pct
+	var loss_pad: float = 0.0
+	if loss_pct > 6.0:
+		loss_pad = 0.045
+	elif loss_pct > 2.0:
+		loss_pad = 0.022
+	var target_delay: float = clampf(
+		expected_snap_dt * 2.5 + jit_s * 2.5 + loss_pad,
+		SnapshotInterpolator.MIN_INTERP_DELAY,
+		SnapshotInterpolator.MAX_INTERP_DELAY
+	)
+
+	# Smooth PLL clock slew (+/-4% max) so Wi-Fi jitter spikes never shake remote players.
+	var desired_srv_time: float = _local_mono_time + _target_srv_offset
+	var clock_err: float = desired_srv_time - _render_server_time
+	if absf(clock_err) > 0.25:
+		_render_server_time = desired_srv_time
+	else:
+		var time_scale: float = clampf(1.0 + clock_err * 0.5, 0.96, 1.04)
+		_render_server_time += delta * time_scale
+
+	var local_pid: int = NetworkManager.get_local_peer_id()
+	var reported_delay_ms: float = target_delay * 1000.0
+	for pid_v: Variant in players.keys():
+		var pid: int = int(pid_v)
+		if pid == local_pid:
+			continue
+		var rp: PlayerController = players[pid] as PlayerController
+		if rp != null and rp.health_comp.is_alive:
+			rp.interpolator.set_target_interp_delay(target_delay)
+			rp.interpolator.update_delay(delta)
+			reported_delay_ms = rp.interpolator.interp_delay * 1000.0
+			rp.apply_remote_sample(rp.interpolator.sample(_render_server_time))
+	NetworkManager.diagnostics.interp_delay_ms = reported_delay_ms
 
 func _physics_process(delta: float) -> void:
 	var is_srv: bool = NetworkManager.is_server()
 	_server_time += delta
+	_phys_tick += 1
 
-	# On remote clients, interpolate other players BEFORE local prediction so
-	# local player movement collides against their current-tick positions.
-	if not is_srv:
-		if _has_snapshot_clock:
-			_render_server_time += delta
-		var interp_clock: float = _render_server_time if _has_snapshot_clock else _server_time
+	# On remote clients, keep remote player capsules synced to the smoothed render clock
+	# before local prediction moves/collides.
+	if not is_srv and _has_snapshot_clock:
 		var local_pid: int = NetworkManager.get_local_peer_id()
 		for pid_v: Variant in players.keys():
 			var pid: int = int(pid_v)
@@ -776,16 +887,7 @@ func _physics_process(delta: float) -> void:
 				continue
 			var rp: PlayerController = players[pid] as PlayerController
 			if rp != null and rp.health_comp.is_alive:
-				var sample: Dictionary = rp.interpolator.sample(interp_clock)
-				if not sample.is_empty():
-					rp.global_position = sample["pos"] as Vector3
-					rp.aim_yaw = float(sample["yaw"])
-					rp.aim_pitch = float(sample["pitch"])
-					rp.rotation.y = rp.aim_yaw
-					var crouched: bool = bool(sample["crouched"])
-					if rp.is_crouched != crouched:
-						rp.is_crouched = crouched
-						rp._update_capsule_and_hitboxes()
+				rp.apply_remote_sample(rp.interpolator.sample(_render_server_time))
 
 	# 1. Local player input capture & client-side prediction
 	var local_p: PlayerController = _get_local_player()
@@ -815,10 +917,11 @@ func _physics_process(delta: float) -> void:
 				local_p.get_prediction_extra_state()
 			)
 			local_p.process_actions_and_weapon(inp, delta, _can_fire_now())
-			var redundant: Array[Dictionary] = local_p.prediction.get_redundant_inputs(4)
+			var redundant: Array[Dictionary] = local_p.prediction.get_redundant_inputs(REDUNDANT_INPUT_COUNT)
 			if NetworkManager.server_in_game_world:
-				_rpc_submit_inputs.rpc_id(1, redundant)
-				NetworkManager.diagnostics.record_send(48 * redundant.size())
+				var input_bytes: PackedByteArray = NetCodec.encode_inputs(redundant)
+				_rpc_submit_inputs.rpc_id(1, input_bytes)
+				NetworkManager.diagnostics.record_send(input_bytes.size())
 			NetworkManager.diagnostics.pending_inputs = local_p.prediction.get_pending_count()
 			NetworkManager.diagnostics.reconcile_error_m = local_p.prediction.last_reconcile_error
 			NetworkManager.diagnostics.reconcile_count = local_p.prediction.reconcile_count
@@ -842,9 +945,9 @@ func _physics_process(delta: float) -> void:
 			elif pid != NetworkManager.get_local_peer_id():
 				var queue: Array = _pending_server_inputs.get(pid, [])
 				if not queue.is_empty():
-					# Process 1 tick normally; drain 1 extra tick if queue drifts deep (>5)
-					# to prevent latency buildup and dropped inputs on bursty LAN links.
-					var steps_to_run: int = 2 if queue.size() > 5 else 1
+					# Target a tight 1-2 tick jitter cushion; gently drain 1 extra tick once
+					# queue exceeds 3 ticks (50ms) so Wi-Fi bursts never build persistent lag.
+					var steps_to_run: int = 2 if queue.size() > 3 else 1
 					for _si: int in range(steps_to_run):
 						if queue.is_empty():
 							break
@@ -860,11 +963,11 @@ func _physics_process(delta: float) -> void:
 					var prev_inp: Dictionary = _last_client_input.get(pid, {}) as Dictionary
 					var repeat_inp: Dictionary = {
 						"seq": p.last_processed_seq,
-						"mx": float(prev_inp.get("mx", 0.0)) if starve <= 3 else 0.0,
-						"my": float(prev_inp.get("my", 0.0)) if starve <= 3 else 0.0,
+						"mx": float(prev_inp.get("mx", 0.0)) if starve <= 2 else 0.0,
+						"my": float(prev_inp.get("my", 0.0)) if starve <= 2 else 0.0,
 						"yaw": float(prev_inp.get("yaw", p.aim_yaw)),
 						"pitch": float(prev_inp.get("pitch", p.aim_pitch)),
-						"btn": (int(prev_inp.get("btn", 0)) & (PlayerInput.BTN_CROUCH | PlayerInput.BTN_WALK)) if starve <= 3 else 0,
+						"btn": (int(prev_inp.get("btn", 0)) & (PlayerInput.BTN_CROUCH | PlayerInput.BTN_WALK)) if starve <= 2 else 0,
 					}
 					p.simulate_movement(repeat_inp, delta, false)
 
@@ -938,9 +1041,7 @@ func _physics_process(delta: float) -> void:
 					var ph: PlayerController = players[pid_h] as PlayerController
 					if ph != null and ph.health_comp.is_alive and ph.heal_remaining > 0.0:
 						_rpc_ready_peers(&"_rpc_sync_health", [ph.peer_id, ph.health_comp.health, ph.health_comp.armor, ph.health_comp.armor_type, ph.health_comp.is_alive])
-			_snap_accum += delta
-			if _snap_accum >= 1.0 / 30.0:
-				_snap_accum = 0.0
+			if (_phys_tick % SNAPSHOT_TICK_STRIDE) == 0:
 				_broadcast_snapshot()
 
 	_update_hud_frame()
@@ -1175,12 +1276,23 @@ func _on_player_fired(shooter: PlayerController, w: WeaponResource, origin: Vect
 	if GameState.is_offline_practice and shooter.is_local_player and w.fire_mode != GameEnums.FireMode.MELEE:
 		_practice_shots += dirs.size()
 
-	# Spawn crisp muzzle-origin directional tracer (silenced guns only) and smoke trail (snipers only), clamped to hit distance so streaks never pierce walls.
+	# Play 3D shot audio for non-first-person shooters (e.g. bots on host/offline; host excludes self from _rpc_cosmetic_shot)
+	if not GameState.is_dedicated_server and not shooter._is_first_person_view() and AudioManager != null:
+		if w.fire_mode == GameEnums.FireMode.MELEE:
+			var skey: String = "melee_heavy" if is_alt else w.sound_key
+			AudioManager.play_3d(skey, origin, -3.0, randf_range(0.95, 1.05), 30.0)
+		else:
+			AudioManager.play_shot_3d(w.sound_key, origin)
+
+	# Spawn crisp muzzle-origin directional tracer (all guns for local shooter; unsilenced only for others) and smoke trail (snipers), clamped to hit distance so streaks never pierce walls.
 	if not GameState.is_dedicated_server and w.fire_mode != GameEnums.FireMode.MELEE:
 		var is_sniper: bool = w.category == GameEnums.WeaponCategory.SNIPER
-		if w.is_silenced or is_sniper:
-			var muz: Vector3 = shooter.viewmodel.get_muzzle_world_pos() if shooter.is_local_player else origin
-			var t_col: Color = Color(1.0, 0.95, 0.62)
+		var is_op: bool = w.id == "operator"
+		var show_tracer: bool = shooter.is_local_player or not w.is_silenced
+		if show_tracer or is_sniper:
+			var muz: Vector3 = shooter.viewmodel.get_muzzle_world_pos() if (shooter.is_local_player and shooter.viewmodel != null) else origin
+			var t_col: Color = TracerLine.OP_TRACER_COLOR if is_op else (TracerLine.SILENCED_TRACER_COLOR if w.is_silenced else TracerLine.DEFAULT_TRACER_COLOR)
+			var smoke_dur: float = 2.4 if is_op else 1.8
 			var space_tr: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 			var tr_excl: Array[RID] = _collect_shot_excludes(shooter)
 			for d: Vector3 in dirs:
@@ -1192,10 +1304,10 @@ func _on_player_fired(shooter: PlayerController, w: WeaponResource, origin: Vect
 				var rhit: Dictionary = space_tr.intersect_ray(rq)
 				if not rhit.is_empty():
 					end_p = rhit["position"] as Vector3
-				if w.is_silenced:
-					TracerLine.spawn(_fx_root, muz, end_p, t_col)
+				if show_tracer:
+					TracerLine.spawn(_fx_root, muz, end_p, t_col, is_op)
 				if is_sniper:
-					TracerLine.spawn_smoke_trail(_fx_root, muz, end_p, 1.0)
+					TracerLine.spawn_smoke_trail(_fx_root, muz, end_p, smoke_dur)
 
 	if NetworkManager.is_server():
 		var rewind_sec: float = 0.0
@@ -1205,8 +1317,44 @@ func _on_player_fired(shooter: PlayerController, w: WeaponResource, origin: Vect
 		if NetworkManager.is_network_active():
 			_rpc_ready_peers(&"_rpc_cosmetic_shot", [shooter.peer_id, w.id, origin, dirs, is_alt])
 	elif shooter.is_local_player:
-		# Client sends fired ray info for validation & server-authoritative hitscan (client never declares hits!)
-		_rpc_client_shot.rpc_id(1, w.id, origin, dirs, is_alt)
+		# Client sends redundant compact shot batch with exact rendered view timestamp
+		# (unreliable on channel 2 so lost Wi-Fi packets never stall a spray).
+		_local_shot_seq += 1
+		var now_msec: int = Time.get_ticks_msec()
+		var pruned: Array[Dictionary] = []
+		for prev_s: Dictionary in _recent_client_shots:
+			if now_msec - int(prev_s.get("sent_msec", 0)) <= 500:
+				pruned.append(prev_s)
+		pruned.append({
+			"seq": _local_shot_seq,
+			"wid": w.id,
+			"is_alt": is_alt,
+			"view_time": _get_local_render_view_time(),
+			"origin": origin,
+			"dirs": dirs,
+			"sent_msec": now_msec,
+		})
+		while pruned.size() > 3:
+			pruned.pop_front()
+		_recent_client_shots = pruned
+		var shot_bytes: PackedByteArray = NetCodec.encode_shots(_recent_client_shots)
+		_rpc_client_shot.rpc_id(1, shot_bytes)
+		NetworkManager.diagnostics.record_send(shot_bytes.size())
+
+func _get_local_render_view_time() -> float:
+	if not _has_snapshot_clock:
+		return -1.0
+	var local_pid: int = NetworkManager.get_local_peer_id()
+	var interp_s: float = SnapshotInterpolator.DEFAULT_INTERP_DELAY
+	for pid_v: Variant in players.keys():
+		var pid: int = int(pid_v)
+		if pid == local_pid:
+			continue
+		var rp: PlayerController = players[pid] as PlayerController
+		if rp != null and rp.interpolator != null:
+			interp_s = rp.interpolator.interp_delay
+			break
+	return maxf(0.0, _render_server_time - interp_s)
 
 func _server_resolve_shot(shooter: PlayerController, w: WeaponResource, origin: Vector3, dirs: PackedVector3Array, rewind_sec: float, is_alt: bool = false) -> void:
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
@@ -1845,7 +1993,8 @@ func _on_player_interact_pulse(p: PlayerController, holding: bool) -> void:
 				if not p.inventory.get_slot_entry(w_res.slot).is_empty():
 					continue
 				var auto_did: int = int(did_v)
-				var should_switch: bool = (p.equipped_ability == GameEnums.UtilityType.NONE) and (
+				var allow_auto_equip: bool = (p.peer_id != NetworkManager.get_local_peer_id()) or _get_setting_bool("auto_equip_best_weapon", true)
+				var should_switch: bool = allow_auto_equip and (p.equipped_ability == GameEnums.UtilityType.NONE) and (
 					w_res.slot == GameEnums.WeaponSlot.PRIMARY or p.inventory.primary.is_empty()
 				)
 				p.inventory.equip_weapon_id(dw.weapon_id, dw.mag, dw.reserve, should_switch)
@@ -2486,7 +2635,7 @@ func _update_hud_frame() -> void:
 	# Practice stats
 	if GameState.is_offline_practice:
 		var acc: float = (float(_practice_hits) / maxf(1.0, float(_practice_shots))) * 100.0
-		hud.set_practice_info("SHOTS: %d  |  HITS: %d (%.0f%%)  |  HS: %d  |  LAST DMG: %d\n[B] Switch Weapon   [R] Reload   [V] Respawn   [F3] Net Stats" % [_practice_shots, _practice_hits, acc, _practice_hs, int(roundf(_practice_last_dmg))])
+		hud.set_practice_info("SHOTS: %d  |  HITS: %d (%.0f%%)  |  HS: %d  |  LAST DMG: %d\n[B] Switch Weapon   [R] Reload   [V] Respawn   [F5] Reset   [F3] Net Stats" % [_practice_shots, _practice_hits, acc, _practice_hs, int(roundf(_practice_last_dmg))])
 	else:
 		hud.set_practice_info("")
 
@@ -2504,9 +2653,11 @@ func _update_hud_frame() -> void:
 		if p.team == lp.team and lp.team != GameEnums.Team.FREE_FOR_ALL:
 			mates.append({"pos": p.global_position, "alive": p.health_comp.is_alive, "name": p.player_name})
 			if p.visual != null:
+				p.visual.set_enemy_highlight(false)
 				p.visual.set_show_overhead(p.health_comp.is_alive, Color(0.22, 0.90, 0.72))
 		else:
 			if p.visual != null:
+				p.visual.set_enemy_highlight(true)
 				p.visual.set_show_overhead(false)
 			if refresh_los and p.health_comp.is_alive and lp.health_comp.is_alive and lp.global_position.distance_squared_to(p.global_position) < 784.0:
 				var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
@@ -2556,6 +2707,7 @@ func _update_hud_frame() -> void:
 					"a": int(st["a"]),
 					"credits": economy_mgr.get_credits(pid),
 					"ping": NetworkManager.get_peer_ping(pid),
+					"alive": p.health_comp.is_alive,
 				})
 			hud.update_scoreboard(true, rows)
 	elif _last_scoreboard_open:
@@ -2590,65 +2742,88 @@ func _broadcast_snapshot() -> void:
 		"iprog": obj_mgr.interact_progress,
 		"iactor": obj_mgr.interact_actor_id,
 	}
-	_rpc_ready_peers(&"_rpc_world_snapshot", [_server_time, pstates, obj_s, round_mgr.phase_timer, _dm_timer])
-	NetworkManager.diagnostics.record_send(42 * pstates.size())
+	var snap_bytes: PackedByteArray = NetCodec.encode_snapshot(_server_time, pstates, obj_s, round_mgr.phase_timer, _dm_timer)
+	_rpc_ready_peers(&"_rpc_world_snapshot", [snap_bytes])
+	NetworkManager.diagnostics.record_send(snap_bytes.size())
 
 func _sync_match_meta() -> void:
 	if NetworkManager.is_server() and NetworkManager.is_network_active():
 		_rpc_ready_peers(&"_rpc_sync_round_state", [round_mgr.get_state_dict(), economy_mgr.get_snapshot()])
 
-@rpc("any_peer", "unreliable")
-func _rpc_submit_inputs(inputs: Array) -> void:
+@rpc("any_peer", "unreliable", "call_remote", 1)
+func _rpc_submit_inputs(payload: PackedByteArray) -> void:
 	if not NetworkManager.is_server():
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
 	if not players.has(sender):
 		return
+	var inputs: Array[Dictionary] = NetCodec.decode_inputs(payload)
+	if inputs.is_empty():
+		return
 	var last_seq: int = int(_last_client_seq.get(sender, 0))
 	var q: Array = _pending_server_inputs.get(sender, [])
-	for raw_v: Variant in inputs:
-		if not (raw_v is Dictionary):
-			continue
-		var s: Dictionary = PlayerInput.sanitize(raw_v as Dictionary)
+	for s: Dictionary in inputs:
 		var seq: int = int(s["seq"])
 		if seq > last_seq:
 			last_seq = seq
 			q.append(s)
-	while q.size() > 12:
+	while q.size() > 8:
 		q.pop_front()
 	_last_client_seq[sender] = last_seq
 	_pending_server_inputs[sender] = q
-	NetworkManager.diagnostics.record_recv(48 * inputs.size())
+	NetworkManager.diagnostics.record_recv(payload.size())
 
-@rpc("authority", "unreliable")
-func _rpc_world_snapshot(srv_time: float, pstates: Dictionary, obj_s: Dictionary, r_timer: float, dm_t: float) -> void:
+@rpc("authority", "unreliable", "call_remote", 1)
+func _rpc_world_snapshot(payload: PackedByteArray) -> void:
+	var snap: Dictionary = NetCodec.decode_snapshot(payload)
+	if snap.is_empty():
+		return
+	var srv_time: float = float(snap["t"])
 	if _has_snapshot_clock and srv_time <= _last_snapshot_srv_time:
 		return
-	NetworkManager.diagnostics.record_recv(42 * pstates.size(), true)
+	var pstates: Dictionary = snap["players"] as Dictionary
+	var obj_s: Dictionary = snap["obj"] as Dictionary
+	var r_timer: float = float(snap["r_timer"])
+	var dm_t: float = float(snap["dm_t"])
+	NetworkManager.diagnostics.record_recv(payload.size(), true)
+
+	# Measure snapshot arrival jitter cleanly for adaptive Wi-Fi buffering
+	var now_usec: int = Time.get_ticks_usec()
+	if _last_snap_arrival_usec > 0 and _has_snapshot_clock:
+		var arr_dt: float = float(now_usec - _last_snap_arrival_usec) * 0.000001
+		var expected_dt: float = maxf(0.001, srv_time - _last_snapshot_srv_time)
+		var jitter_sample: float = clampf(absf(arr_dt - expected_dt), 0.0, 0.25)
+		_snap_arrival_jitter_s = lerpf(_snap_arrival_jitter_s, jitter_sample, 0.12 if jitter_sample > _snap_arrival_jitter_s else 0.04)
+	_last_snap_arrival_usec = now_usec
+
 	_last_snapshot_srv_time = srv_time
 	_server_time = srv_time
-	if not _has_snapshot_clock:
+	var sample_offset: float = srv_time - _local_mono_time
+	if not _has_snapshot_clock or absf(sample_offset - _target_srv_offset) > 0.25:
+		_target_srv_offset = sample_offset
 		_render_server_time = srv_time
 		_has_snapshot_clock = true
 	else:
-		var clock_drift: float = srv_time - _render_server_time
-		if absf(clock_drift) > 0.25:
-			_render_server_time = srv_time
-		else:
-			_render_server_time += clock_drift * 0.15
+		# Min-biased clock estimate: earlier (lower-latency) arrivals pull faster than
+		# late Wi-Fi jitter spikes, preventing jitter from shaking enemy transforms.
+		var off_diff: float = clampf(sample_offset - _target_srv_offset, -0.015, 0.015)
+		var alpha: float = 0.06 if off_diff > 0.0 else 0.015
+		_target_srv_offset += off_diff * alpha
+
 	round_mgr.phase_timer = r_timer
 	_dm_timer = dm_t
 
-	obj_mgr.apply_remote_state(
-		int(obj_s["st"]),
-		int(obj_s["cid"]),
-		str(obj_s["site"]),
-		obj_s["pos"] as Vector3,
-		float(obj_s["cd"]),
-		bool(obj_s.get("half", false)),
-		float(obj_s.get("iprog", 0.0)),
-		int(obj_s.get("iactor", -1))
-	)
+	if not obj_s.is_empty():
+		obj_mgr.apply_remote_state(
+			int(obj_s["st"]),
+			int(obj_s["cid"]),
+			str(obj_s["site"]),
+			obj_s["pos"] as Vector3,
+			float(obj_s["cd"]),
+			bool(obj_s.get("half", false)),
+			float(obj_s.get("iprog", 0.0)),
+			int(obj_s.get("iactor", -1))
+		)
 
 	var local_id: int = NetworkManager.get_local_peer_id()
 	for pid_v: Variant in pstates.keys():
@@ -2668,7 +2843,15 @@ func _rpc_world_snapshot(srv_time: float, pstates: Dictionary, obj_s: Dictionary
 				1.0 / 60.0
 			)
 		else:
-			p.interpolator.push_snapshot(srv_time, d["p"] as Vector3, float(d["y"]), float(d["pi"]), bool(d["c"]), bool(d["g"]))
+			p.interpolator.push_snapshot(
+				srv_time,
+				d["p"] as Vector3,
+				float(d["y"]),
+				float(d["pi"]),
+				bool(d["c"]),
+				bool(d["g"]),
+				d["v"] as Vector3
+			)
 			if p.visual != null:
 				p.visual.set_weapon(str(d["w"]))
 
@@ -2702,7 +2885,7 @@ func _rpc_player_respawned(pid: int, pos: Vector3, yaw: float, inv_dict: Diction
 		_local_death_report = ""
 		hud.set_damage_report(false, "")
 
-@rpc("authority", "reliable")
+@rpc("authority", "reliable", "call_remote", 2)
 func _rpc_sync_health(pid: int, hp: float, armor: float, atype: int, alive: bool) -> void:
 	if players.has(pid):
 		(players[pid] as PlayerController).health_comp.sync_state(hp, armor, atype, alive)
@@ -2719,43 +2902,69 @@ func _rpc_sync_inventory(inv_dict: Dictionary) -> void:
 		lp.inventory.from_dict(inv_dict)
 		lp._sync_active_weapon_to_ctrl(false)
 
-@rpc("any_peer", "reliable")
-func _rpc_client_shot(wid: String, origin: Vector3, dirs: PackedVector3Array, is_alt: bool = false) -> void:
+@rpc("any_peer", "unreliable", "call_remote", 2)
+func _rpc_client_shot(payload: PackedByteArray) -> void:
 	if not NetworkManager.is_server():
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
 	var shooter: PlayerController = players.get(sender, null) as PlayerController
 	if shooter == null or not shooter.health_comp.is_alive or not _can_fire_now():
 		return
-	# Basic validation: origin must be close to player's authoritative eye position
-	if origin.distance_to(shooter.get_eye_position()) > 2.2:
-		origin = shooter.get_eye_position()
-	var w: WeaponResource = WeaponRegistry.get_weapon(wid)
-	if w == null:
+	var shots: Array[Dictionary] = NetCodec.decode_shots(payload)
+	if shots.is_empty():
 		return
-	if dirs.size() > maxi(1, w.pellets) + 1:
-		return
-	var valid_alt: bool = is_alt and ((w.fire_mode == GameEnums.FireMode.MELEE and w.alt_melee_damage > 0.0) or w.alt_burst_count > 1)
-	var rewind_sec: float = clampf(float(NetworkManager.get_peer_ping(sender)) * 0.0005, 0.0, LagCompensation.MAX_REWIND_SECONDS)
-	_server_resolve_shot(shooter, w, origin, dirs, rewind_sec, valid_alt)
-	_rpc_ready_peers(&"_rpc_cosmetic_shot", [sender, wid, origin, dirs, valid_alt])
+	NetworkManager.diagnostics.record_recv(payload.size())
+	var dedup_state: Dictionary = _server_seen_shot_seqs.get(sender, {"max": 0, "seen": {}}) as Dictionary
+	var peer_ping: int = NetworkManager.get_peer_ping(sender)
+	for sh: Dictionary in shots:
+		if not NetCodec.accept_shot_seq(dedup_state, int(sh["seq"])):
+			continue
+		var wid: String = str(sh["wid"])
+		var origin: Vector3 = sh["origin"] as Vector3
+		var dirs: PackedVector3Array = sh["dirs"] as PackedVector3Array
+		var is_alt: bool = bool(sh["is_alt"])
+		var view_time: float = float(sh["view_time"])
+		# Basic validation: origin must be close to player's authoritative eye position
+		if origin.distance_to(shooter.get_eye_position()) > 2.2:
+			origin = shooter.get_eye_position()
+		var w: WeaponResource = WeaponRegistry.get_weapon(wid)
+		if w == null:
+			continue
+		if dirs.size() > maxi(1, w.pellets) + 1:
+			continue
+		var valid_alt: bool = is_alt and ((w.fire_mode == GameEnums.FireMode.MELEE and w.alt_melee_damage > 0.0) or w.alt_burst_count > 1)
+		var rewind_sec: float = LagCompensation.compute_clamped_rewind(_server_time, view_time, peer_ping)
+		_server_resolve_shot(shooter, w, origin, dirs, rewind_sec, valid_alt)
+		if not GameState.is_dedicated_server and AudioManager != null:
+			if w.fire_mode == GameEnums.FireMode.MELEE:
+				var skey: String = "melee_heavy" if valid_alt else w.sound_key
+				AudioManager.play_3d(skey, origin, -3.0, randf_range(0.95, 1.05), 30.0)
+			else:
+				AudioManager.play_shot_3d(w.sound_key, origin)
+		_rpc_ready_peers(&"_rpc_cosmetic_shot", [sender, wid, origin, dirs, valid_alt])
+	_server_seen_shot_seqs[sender] = dedup_state
 
-@rpc("authority", "unreliable")
+@rpc("authority", "unreliable", "call_remote", 3)
 func _rpc_cosmetic_shot(shooter_id: int, wid: String, origin: Vector3, dirs: PackedVector3Array, is_alt: bool = false) -> void:
 	if shooter_id == NetworkManager.get_local_peer_id() or GameState.is_dedicated_server:
 		return
 	var w: WeaponResource = WeaponRegistry.get_weapon(wid)
 	var is_heavy_melee: bool = w != null and is_alt and w.fire_mode == GameEnums.FireMode.MELEE
-	if w != null:
-		var skey: String = "melee_heavy" if is_heavy_melee else w.sound_key
-		AudioManager.play_3d(skey, origin, -3.0, randf_range(0.95, 1.05), 65.0)
+	if w != null and AudioManager != null:
+		if w.fire_mode == GameEnums.FireMode.MELEE:
+			var skey: String = "melee_heavy" if is_heavy_melee else w.sound_key
+			AudioManager.play_3d(skey, origin, -3.0, randf_range(0.95, 1.05), 30.0)
+		else:
+			AudioManager.play_shot_3d(w.sound_key, origin)
 	if players.has(shooter_id):
 		var sp: PlayerController = players[shooter_id] as PlayerController
 		if sp.visual != null:
 			sp.visual.trigger_fire_anim(is_heavy_melee)
 	if w != null and w.fire_mode != GameEnums.FireMode.MELEE:
 		var is_sniper_c: bool = w.category == GameEnums.WeaponCategory.SNIPER
-		if w.is_silenced or is_sniper_c:
+		var is_op_c: bool = w.id == "operator"
+		var show_tracer_c: bool = not w.is_silenced
+		if show_tracer_c or is_sniper_c:
 			var space_c: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 			for d: Vector3 in dirs:
 				var end_p: Vector3 = origin + d * 48.0
@@ -2763,12 +2972,13 @@ func _rpc_cosmetic_shot(shooter_id: int, wid: String, origin: Vector3, dirs: Pac
 				var rhit: Dictionary = space_c.intersect_ray(rq)
 				if not rhit.is_empty():
 					end_p = rhit["position"] as Vector3
-				if w.is_silenced:
-					TracerLine.spawn(_fx_root, origin, end_p, Color(1.0, 0.95, 0.62))
+				if show_tracer_c:
+					TracerLine.spawn(_fx_root, origin, end_p, TracerLine.OP_TRACER_COLOR if is_op_c else TracerLine.DEFAULT_TRACER_COLOR, is_op_c)
 				if is_sniper_c:
-					TracerLine.spawn_smoke_trail(_fx_root, origin, end_p, 1.0)
+					var smoke_dur_c: float = 2.4 if is_op_c else 1.8
+					TracerLine.spawn_smoke_trail(_fx_root, origin, end_p, smoke_dur_c)
 
-@rpc("authority", "unreliable")
+@rpc("authority", "unreliable", "call_remote", 3)
 func _rpc_spawn_impact(hit_pos: Vector3, hit_normal: Vector3, is_player: bool) -> void:
 	if GameState.is_dedicated_server:
 		return
@@ -2776,7 +2986,7 @@ func _rpc_spawn_impact(hit_pos: Vector3, hit_normal: Vector3, is_player: bool) -
 	if not is_player:
 		AudioManager.play_3d("impact", hit_pos, -12.0, randf_range(0.9, 1.15), 25.0)
 
-@rpc("authority", "reliable")
+@rpc("authority", "reliable", "call_remote", 2)
 func _rpc_hit_confirm(is_hs: bool, killed: bool) -> void:
 	if hud != null:
 		hud.crosshair.trigger_hitmarker(is_hs)

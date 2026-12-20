@@ -608,25 +608,25 @@ func trigger_fire(is_melee: bool = false, is_heavy_melee: bool = false) -> void:
 			_recoil_roll_vel += 0.55 * _slash_alt
 		return
 
-	# Archetype-tuned spring recoil impulse (snappy yet controlled!)
+	# Archetype-tuned spring recoil impulse (restrained muzzle flip since camera tracks full recoil)
 	var z_imp: float = 1.25
-	var p_imp: float = 1.75
+	var p_imp: float = 0.75
 	var r_imp: float = 0.72
 	if _weapon_is_sniper:
 		z_imp = 2.05
-		p_imp = 2.65
+		p_imp = 1.15
 		r_imp = 1.15
 	elif _weapon_is_heavy:
 		z_imp = 1.65
-		p_imp = 2.10
+		p_imp = 0.90
 		r_imp = 0.95
 	elif _weapon_is_pistol:
 		z_imp = 1.02
-		p_imp = 2.15
+		p_imp = 0.95
 		r_imp = 0.65
 	elif _weapon_is_silenced:
 		z_imp = 0.96
-		p_imp = 1.32
+		p_imp = 0.58
 		r_imp = 0.48
 	_recoil_z_vel = clampf(_recoil_z_vel + z_imp, -1.0, 2.5)
 	_recoil_pitch_vel = clampf(_recoil_pitch_vel + p_imp, -1.5, 3.2)

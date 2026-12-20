@@ -76,7 +76,6 @@ var _land_pitch_vel: float = 0.0
 
 # Camera bob / kick / feel springs (visual-only — never mutates authoritative aim_yaw/aim_pitch!)
 var _cam_recoil_punch: Vector2 = Vector2.ZERO
-var _cam_recoil_target: Vector2 = Vector2.ZERO
 var _hit_flinch_offset: Vector3 = Vector3.ZERO # (pitch_deg, yaw_deg, roll_deg)
 var _hit_flinch_target: Vector3 = Vector3.ZERO
 var _blast_shake_intensity: float = 0.0
@@ -122,6 +121,9 @@ var _is_initialized: bool = false
 var _last_interp_pos: Vector3 = Vector3.ZERO
 var _prev_phys_pos: Vector3 = Vector3.ZERO
 var _has_phys_interp: bool = false
+var _remote_interp_vel: Vector3 = Vector3.ZERO
+var _has_remote_interp_vel: bool = false
+var _remote_grounded: bool = true
 var _step_col: KinematicCollision3D = KinematicCollision3D.new()
 var _overlap_col: KinematicCollision3D = KinematicCollision3D.new()
 var _current_move_speed_mult: float = 1.0
@@ -356,6 +358,9 @@ func respawn_at(pos: Vector3, yaw: float, keep_armor: bool = false, retain_weapo
 	_last_interp_pos = pos
 	_prev_phys_pos = pos
 	_has_phys_interp = true
+	_remote_interp_vel = Vector3.ZERO
+	_has_remote_interp_vel = false
+	_remote_grounded = true
 
 func record_hit_momentum(dir: Vector3, impulse: float, hit_zone: int) -> void:
 	_last_hit_dir = dir.normalized() if dir.length_squared() > 0.0001 else Vector3.ZERO
@@ -375,7 +380,6 @@ func _reset_camera_feel_state(reset_fov: bool = false) -> void:
 	_land_pitch_kick = 0.0
 	_land_pitch_vel = 0.0
 	_cam_recoil_punch = Vector2.ZERO
-	_cam_recoil_target = Vector2.ZERO
 	_hit_flinch_offset = Vector3.ZERO
 	_hit_flinch_target = Vector3.ZERO
 	_blast_shake_intensity = 0.0
@@ -475,12 +479,11 @@ func _on_weapon_fired(w: WeaponResource, origin: Vector3, dirs: PackedVector3Arr
 		if viewmodel != null:
 			viewmodel.trigger_fire(w.fire_mode == GameEnums.FireMode.MELEE, is_heavy_melee)
 		if AudioManager != null:
-			var skey: String = "melee_heavy" if is_heavy_melee else w.sound_key
-			AudioManager.play_2d(skey, -2.0, randf_range(0.96, 1.04))
-		# Camera recoil kick (visual punch spring — never alters authoritative aim_yaw/aim_pitch)
-		var kick: Vector2 = w.get_recoil_kick(maxi(0, weapon_ctrl.shot_index - 1)) * w.recoil_camera_ratio
-		_cam_recoil_target.x = clampf(_cam_recoil_target.x + kick.x, -4.0, 9.5)
-		_cam_recoil_target.y = clampf(_cam_recoil_target.y + kick.y, -4.5, 4.5)
+			if w.fire_mode == GameEnums.FireMode.MELEE:
+				var skey: String = "melee_heavy" if is_heavy_melee else w.sound_key
+				AudioManager.play_2d(skey, -2.0, randf_range(0.95, 1.05))
+			else:
+				AudioManager.play_shot_2d(w.sound_key)
 	elif visual != null:
 		visual.trigger_fire_anim(is_heavy_melee)
 	player_fired.emit(self, w, origin, dirs, is_alt)
@@ -666,6 +669,8 @@ func get_prediction_extra_state() -> Dictionary:
 		"prev_vel_y": _prev_vel_y,
 		"slow_mult": slow_multiplier,
 		"slow_timer": slow_timer,
+		"frozen_prep": frozen_for_prep,
+		"locked_obj": locked_for_objective,
 	}
 
 func apply_prediction_extra_state(st: Dictionary) -> void:
@@ -677,6 +682,34 @@ func apply_prediction_extra_state(st: Dictionary) -> void:
 	_prev_vel_y = float(st.get("prev_vel_y", _prev_vel_y))
 	slow_multiplier = float(st.get("slow_mult", slow_multiplier))
 	slow_timer = float(st.get("slow_timer", slow_timer))
+	frozen_for_prep = bool(st.get("frozen_prep", frozen_for_prep))
+	locked_for_objective = bool(st.get("locked_obj", locked_for_objective))
+
+func shift_phys_interp_prev(world_delta: Vector3) -> void:
+	if _has_phys_interp:
+		_prev_phys_pos += world_delta
+
+func reset_phys_interp_prev() -> void:
+	_prev_phys_pos = global_position
+	_has_phys_interp = true
+
+func apply_remote_sample(sample: Dictionary) -> void:
+	if sample.is_empty():
+		return
+	global_position = sample["pos"] as Vector3
+	aim_yaw = float(sample["yaw"])
+	aim_pitch = float(sample["pitch"])
+	rotation.y = aim_yaw
+	var crouched: bool = bool(sample["crouched"])
+	if is_crouched != crouched:
+		is_crouched = crouched
+		_update_capsule_and_hitboxes()
+	if sample.has("vel"):
+		_remote_interp_vel = sample["vel"] as Vector3
+		_has_remote_interp_vel = true
+		velocity = _remote_interp_vel
+	if sample.has("grounded"):
+		_remote_grounded = bool(sample["grounded"])
 
 func add_prediction_visual_offset(world_delta: Vector3) -> void:
 	_prediction_visual_offset += world_delta
@@ -1162,13 +1195,12 @@ func _process(delta: float) -> void:
 			camera_pivot.position = Vector3(local_pred_off.x, _visual_eye_y - _land_dip_offset + local_pred_off.y, local_pred_off.z)
 		else:
 			camera_pivot.position = Vector3(0.0, _visual_eye_y - _land_dip_offset, 0.0)
-		# Punch-in / smooth-recovery camera recoil spring
-		var rec_decay: float = 1.0 - exp(-12.5 * delta)
-		var rec_track: float = 1.0 - exp(-28.0 * delta)
-		_cam_recoil_target = _cam_recoil_target.lerp(Vector2.ZERO, rec_decay)
-		_cam_recoil_punch = _cam_recoil_punch.lerp(_cam_recoil_target, rec_track)
-		if _cam_recoil_target.length_squared() < 0.0001 and _cam_recoil_punch.length_squared() < 0.0001:
-			_cam_recoil_target = Vector2.ZERO
+		# Track actual bullet recoil_offset 1:1 so screen and barrel point where shots fire,
+		# climbing during sprays and drifting back down smoothly once firing stops.
+		var target_recoil: Vector2 = weapon_ctrl.recoil_offset if weapon_ctrl != null else Vector2.ZERO
+		var rec_track: float = 1.0 - exp(-36.0 * delta)
+		_cam_recoil_punch = _cam_recoil_punch.lerp(target_recoil, rec_track)
+		if target_recoil == Vector2.ZERO and _cam_recoil_punch.length_squared() < 0.0001:
 			_cam_recoil_punch = Vector2.ZERO
 		# Restrained hit-damage micro flinch
 		var flinch_decay: float = 1.0 - exp(-13.5 * delta)
@@ -1191,8 +1223,8 @@ func _process(delta: float) -> void:
 			blast_r = sin(_blast_shake_phase * 0.73 + 2.3) * 0.95 * env
 			if _blast_shake_timer <= 0.0:
 				_blast_shake_intensity = 0.0
-		var pitch_extra: float = _cam_recoil_punch.x * 0.45 - _land_pitch_kick + _hit_flinch_offset.x + blast_p
-		var yaw_extra: float = _cam_recoil_punch.y * 0.35 + _hit_flinch_offset.y + blast_y
+		var pitch_extra: float = _cam_recoil_punch.x - _land_pitch_kick + _hit_flinch_offset.x + blast_p
+		var yaw_extra: float = _cam_recoil_punch.y + _hit_flinch_offset.y + blast_y
 		var roll_extra: float = clampf(_cam_recoil_punch.y * 0.14 + _hit_flinch_offset.z + blast_r, -2.2, 2.2)
 		camera_pivot.rotation.x = clampf(aim_pitch + deg_to_rad(pitch_extra), deg_to_rad(-89.0), deg_to_rad(89.0))
 		camera_pivot.rotation.y = deg_to_rad(yaw_extra)
@@ -1234,6 +1266,12 @@ func _process(delta: float) -> void:
 				vel_for_vm.y
 			)
 	elif not is_local_player and visual != null:
-		var spd: float = global_position.distance_to(_last_interp_pos) / maxf(delta, 0.001)
+		var spd: float
+		var grounded_anim: bool = is_on_floor()
+		if _has_remote_interp_vel:
+			spd = Vector2(_remote_interp_vel.x, _remote_interp_vel.z).length()
+			grounded_anim = _remote_grounded
+		else:
+			spd = global_position.distance_to(_last_interp_pos) / maxf(delta, 0.001)
 		_last_interp_pos = global_position
-		visual.update_anim(delta, spd, is_on_floor(), is_crouched, aim_pitch)
+		visual.update_anim(delta, spd, grounded_anim, is_crouched, aim_pitch)

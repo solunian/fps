@@ -19,6 +19,7 @@ func _run_all() -> void:
 	_test_lan_address()
 	_test_weapons()
 	_test_weapon_controller()
+	_test_recoil_camera_alignment()
 	_test_health_and_armor()
 	_test_economy()
 	_test_objective()
@@ -27,6 +28,7 @@ func _run_all() -> void:
 	_test_settings_persistence()
 	_test_maps()
 	_test_prediction_and_lag_comp()
+	await _test_jolt_lag_comp_rewind()
 	_test_input_sanitization()
 	_test_models_and_visuals()
 	_test_buy_menu_and_sfx()
@@ -62,6 +64,8 @@ func _test_weapons() -> void:
 	_check(outlaw != null and outlaw.magazine_size == 2 and is_equal_approx(outlaw.compute_damage(40.0, GameEnums.HitZone.BODY), 140.0), "Outlaw is 2-round sniper with 140 body dmg")
 	var classic: WeaponResource = WeaponRegistry.get_weapon("classic")
 	_check(classic != null and classic.alt_burst_count == 3 and classic.cost == 0, "Classic is free with 3-round right-click burst")
+	var bulldog: WeaponResource = WeaponRegistry.get_weapon("bulldog")
+	_check(bulldog != null and bulldog.fire_mode == GameEnums.FireMode.BURST and bulldog.burst_count == 3 and bulldog.ads_burst_count == 3, "Bulldog is configured as 3-round burst in both hipfire and ADS")
 	var knife: WeaponResource = WeaponRegistry.get_weapon("knife")
 	_check(knife != null and knife.move_speed_multiplier >= 1.0, "Tactical Knife has fastest base run speed")
 	_check(knife != null and is_equal_approx(knife.alt_melee_damage, 75.0) and is_equal_approx(knife.alt_melee_backstab_damage, 150.0) and knife.alt_melee_cooldown > knife.get_fire_interval(false), "Knife right-click deals 75 front / 150 backstab with slower cooldown")
@@ -105,18 +109,30 @@ func _test_weapon_controller() -> void:
 	_check(s_crouch < s_walk, "Crouching reduces movement error")
 	_check(s_still < s_walk and s_walk < s_run and s_run < s_air, "Movement spread order: still < walk < run < air")
 
-	# Fire shot and check recoil vs spread separation
+	# Fire shot and check recoil vs spread separation (Vandal first 3 shots are recoilless)
 	var r: Dictionary = wc.step(1.0 / 60.0, true, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 12345)
 	_check(bool(r["fired"]), "Firing triggers shot")
 	_check(wc.mag == vandal.magazine_size - 1, "Firing consumes 1 bullet")
-	_check(wc.recoil_offset.length() > 0.0, "Recoil shifts aim offset independently")
+	_check(wc.recoil_offset == Vector2.ZERO, "Vandal 1st shot is recoilless")
 	_check(wc.fire_spread > 0.0, "Continuous fire adds firing error")
+	# Fire shots 2 and 3 (3rd shot fires recoilless, then queues kick for shot 4)
+	for s: int in range(2, 4):
+		var fired_s: bool = false
+		for _t: int in range(12):
+			var rs: Dictionary = wc.step(1.0 / 60.0, true, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 12345 + s * 100 + _t)
+			if bool(rs["fired"]):
+				fired_s = true
+				break
+		_check(fired_s, "Vandal shot %d fires cleanly" % s)
+		if s == 2:
+			_check(wc.recoil_offset == Vector2.ZERO, "Vandal 2nd shot keeps recoil_offset at zero (3rd shot recoilless)")
+	_check(wc.recoil_offset.x > 0.0, "Recoil shifts aim offset upward after Vandal's 3 recoilless shots")
 
-	# Reload check
+	# Reload check (account for 3 shots fired above)
 	wc.start_reload()
 	for _i: int in range(180):
 		wc.step(1.0 / 60.0, false, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 1)
-	_check(wc.mag == vandal.magazine_size and wc.reserve == vandal.reserve_ammo - 1, "Reload refills mag from reserve")
+	_check(wc.mag == vandal.magazine_size and wc.reserve == vandal.reserve_ammo - 3, "Reload refills mag from reserve")
 
 	# Knife left-click vs right-click cadence & fired signal flag
 	var knife: WeaponResource = WeaponRegistry.get_weapon("knife")
@@ -140,6 +156,32 @@ func _test_weapon_controller() -> void:
 	_check(fired_alts.size() == 3 and not fired_alts[0] and fired_alts[1] and not fired_alts[2], "WeaponController.fired emits accurate is_alt flag for knife attacks")
 	wc.fired.disconnect(on_fired)
 	wc.queue_free()
+
+	# Bulldog 3-round burst check (hipfire & ADS)
+	var bwc: WeaponController = WeaponController.new()
+	add_child(bwc)
+	var bulldog: WeaponResource = WeaponRegistry.get_weapon("bulldog")
+	bwc.equip(bulldog, bulldog.magazine_size, bulldog.reserve_ammo, true)
+	var hip_shots: int = 0
+	var blocked_mid_cooldown: bool = false
+	for _t: int in range(13):
+		var br: Dictionary = bwc.step(1.0 / 60.0, _t == 0 or _t == 12, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 200 + _t)
+		if bool(br["fired"]):
+			hip_shots += 1
+		elif _t == 12:
+			blocked_mid_cooldown = true
+	_check(hip_shots == 3 and bwc.mag == bulldog.magazine_size - 3, "Bulldog hipfire tap fires a 3-round burst")
+	_check(blocked_mid_cooldown, "Bulldog hipfire burst cooldown prevents immediate re-burst")
+	# Let remaining burst cooldown elapse, then toggle ADS and fire another burst
+	for _t: int in range(10):
+		bwc.step(1.0 / 60.0, false, _t == 0, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 250 + _t)
+	var ads_shots: int = 0
+	for _t: int in range(18):
+		var abr: Dictionary = bwc.step(1.0 / 60.0, _t == 0, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 300 + _t)
+		if bool(abr["fired"]):
+			ads_shots += 1
+	_check(bwc.is_ads and ads_shots == 3 and bwc.mag == bulldog.magazine_size - 6, "Bulldog ADS tap fires a 3-round burst")
+	bwc.queue_free()
 
 func _test_health_and_armor() -> void:
 	var hc: HealthComponent = HealthComponent.new()
@@ -315,13 +357,20 @@ func _test_settings_persistence() -> void:
 	SettingsManager.crosshair_size = 11.0
 	SettingsManager.crosshair_movement_error = false
 	SettingsManager.crosshair_movement_error_mult = 1.6
+	SettingsManager.set_enemy_highlight_color("purple")
 	SettingsManager.save_settings(tmp_path)
 	SettingsManager.mouse_sensitivity = 0.0011
 	SettingsManager.fov = 75.0
 	SettingsManager.crosshair_movement_error = true
 	SettingsManager.crosshair_movement_error_mult = 0.5
+	SettingsManager.set_enemy_highlight_color("red")
 	SettingsManager.load_settings(tmp_path)
 	_check(is_equal_approx(SettingsManager.mouse_sensitivity, 0.0033) and is_equal_approx(SettingsManager.fov, 103.0) and not SettingsManager.crosshair_movement_error and is_equal_approx(SettingsManager.crosshair_movement_error_mult, 1.6), "Settings persist across save/load and FOV stays locked at 103°")
+	_check(SettingsManager.enemy_highlight_color == "purple" and SettingsManager.get_enemy_highlight_color().b > SettingsManager.get_enemy_highlight_color().g, "Enemy highlight color persists across save/load (purple)")
+	SettingsManager.set_enemy_highlight_color("yellow")
+	_check(SettingsManager.enemy_highlight_color == "yellow" and SettingsManager.get_enemy_highlight_color().r > 0.9 and SettingsManager.get_enemy_highlight_color().g > 0.8 and SettingsManager.get_enemy_highlight_color().b < 0.3, "Enemy highlight color supports yellow")
+	SettingsManager.set_enemy_highlight_color("invalid_color")
+	_check(SettingsManager.enemy_highlight_color == "red", "Enemy highlight color falls back to red on invalid value")
 	SettingsManager.crosshair_movement_error = true
 	SettingsManager.crosshair_movement_error_mult = 1.0
 	DirAccess.remove_absolute(tmp_path)
@@ -430,9 +479,9 @@ func _test_prediction_and_lag_comp() -> void:
 	var lc: LagCompensation = LagCompensation.new()
 	var interp: SnapshotInterpolator = SnapshotInterpolator.new()
 	interp.push_snapshot(1.0, Vector3(0, 0, 0), 0.0, 0.0, false, true)
-	interp.push_snapshot(1.1, Vector3(10, 0, 0), 0.5, 0.0, false, true)
+	interp.push_snapshot(1.1, Vector3(2, 0, 0), 0.5, 0.0, false, true)
 	var s: Dictionary = interp.sample(1.125)
-	_check((s["pos"] as Vector3).x > 2.0 and (s["pos"] as Vector3).x < 8.0, "SnapshotInterpolator blends between samples")
+	_check((s["pos"] as Vector3).x > 0.4 and (s["pos"] as Vector3).x < 1.6, "SnapshotInterpolator blends between samples")
 	_check(lc.get_rewind_states(0.5, 1.0).is_empty(), "Empty lag comp history handled safely")
 
 	# Client-side prediction reconciliation tests
@@ -472,7 +521,131 @@ func _test_prediction_and_lag_comp() -> void:
 	# Hard snap resets offset
 	pred.reconcile(999, Vector3(20.0, 0.02, 20.0), Vector3.ZERO, true, false, p, dt)
 	_check(p._prediction_visual_offset == Vector3.ZERO, "Hard snap (>2m) clears visual smoothing offset")
+
+	# Prediction extra state preserves prep-freeze and objective-lock flags, and reconcile shifts _prev_phys_pos
+	p.frozen_for_prep = true
+	p.locked_for_objective = true
+	var ex: Dictionary = p.get_prediction_extra_state()
+	p.frozen_for_prep = false
+	p.locked_for_objective = false
+	p.apply_prediction_extra_state(ex)
+	_check(p.frozen_for_prep and p.locked_for_objective, "Prediction extra state preserves prep-freeze and objective-lock flags")
+	p.respawn_at(Vector3(0, 0.02, 0), 0.0)
+	pred.record(10, i1, Vector3(0.1, 0.02, 0.0), Vector3(5.0, 0.0, 0.0), true, false, dt, p.get_prediction_extra_state())
+	p._prev_phys_pos = Vector3(0.0, 0.02, 0.0)
+	p.global_position = Vector3(0.1, 0.02, 0.0)
+	pred.reconcile(10, Vector3(0.35, 0.02, 0.0), Vector3(5.0, 0.0, 0.0), true, false, p, dt)
+	_check(p._prev_phys_pos.x > 0.2, "Reconcile shifts _prev_phys_pos to avoid sub-tick double blend")
 	p.queue_free()
+
+	# Hermite velocity interpolation, teleport snap, damped extrapolation, and adaptive delay slew
+	var hi: SnapshotInterpolator = SnapshotInterpolator.new()
+	hi.interp_delay = 0.05
+	hi.push_snapshot(1.0, Vector3(0, 0, 0), 0.0, 0.0, false, true, Vector3(5.0, 0.0, 0.0))
+	hi.push_snapshot(1.05, Vector3(0.25, 0, 0), 0.2, 0.0, false, true, Vector3(5.0, 0.0, 0.0))
+	var hs: Dictionary = hi.sample(1.075) # render_t = 1.025 (midpoint)
+	_check(is_equal_approx((hs["pos"] as Vector3).x, 0.125) and is_equal_approx((hs["vel"] as Vector3).x, 5.0), "SnapshotInterpolator Hermite blends position and velocity cleanly")
+	hi.push_snapshot(1.10, Vector3(12.0, 0, 0), 0.2, 0.0, false, true, Vector3.ZERO)
+	var snap_s: Dictionary = hi.sample(1.14) # render_t = 1.09 (past midpoint of teleport)
+	_check((snap_s["pos"] as Vector3).x > 11.9, "SnapshotInterpolator snaps across teleports without streaking")
+	var extrap_s: Dictionary = hi.sample(1.22) # past newest snapshot
+	_check((extrap_s["pos"] as Vector3).distance_to(Vector3(12.0, 0, 0)) <= SnapshotInterpolator.MAX_EXTRAP_DIST + 0.001, "SnapshotInterpolator bounds extrapolation distance")
+	hi.set_target_interp_delay(0.12)
+	hi.update_delay(0.1)
+	_check(hi.interp_delay > 0.05 and hi.interp_delay < 0.12, "SnapshotInterpolator slews adaptive interp_delay smoothly")
+
+	# WeaponRegistry deterministic net index bijection
+	WeaponRegistry.ensure_loaded()
+	var w_bijection_ok: bool = true
+	for w: WeaponResource in WeaponRegistry.get_all_weapons():
+		var widx: int = WeaponRegistry.get_weapon_net_index(w.id)
+		if widx <= 0 or WeaponRegistry.get_weapon_id_by_net_index(widx) != w.id:
+			w_bijection_ok = false
+	_check(w_bijection_ok and WeaponRegistry.get_weapon_id_by_net_index(0) == "", "WeaponRegistry net index maps all weapons cleanly")
+
+	# NetCodec compact binary input & snapshot round-trip + malformed buffer safety
+	var in_list: Array[Dictionary] = [
+		{"seq": 101, "mx": -1.0, "my": 1.0, "yaw": 1.234, "pitch": -0.456, "btn": PlayerInput.BTN_FIRE | PlayerInput.BTN_JUMP | PlayerInput.BTN_UTIL_FLASH},
+		{"seq": 102, "mx": 0.0, "my": -1.0, "yaw": -2.5, "pitch": 0.88, "btn": PlayerInput.BTN_CROUCH | PlayerInput.BTN_RELOAD},
+	]
+	var in_bytes: PackedByteArray = NetCodec.encode_inputs(in_list)
+	var in_dec: Array[Dictionary] = NetCodec.decode_inputs(in_bytes)
+	_check(in_bytes.size() == 2 + 2 * NetCodec.INPUT_RECORD_SIZE and in_dec.size() == 2, "NetCodec packs inputs into compact 14B records")
+	_check(int(in_dec[0]["seq"]) == 101 and is_equal_approx(float(in_dec[0]["mx"]), -1.0) and absf(float(in_dec[0]["yaw"]) - 1.234) < 0.001 and int(in_dec[0]["btn"]) == int(in_list[0]["btn"]), "NetCodec preserves input seq, axes, angles, and buttons")
+	_check(NetCodec.decode_inputs(in_bytes.slice(0, 5)).is_empty(), "NetCodec rejects truncated input packet safely")
+
+	var big_peer_id: int = 1842910472 # Godot ENet random 31-bit peer ID
+	var pstates: Dictionary = {
+		1: {"p": Vector3(1.25, 2.5, -3.75), "v": Vector3(4.0, -0.5, 1.0), "y": 0.75, "pi": -0.25, "c": true, "g": false, "a": true, "w": "vandal", "seq": 420},
+		big_peer_id: {"p": Vector3(-12.0, 0.02, 8.5), "v": Vector3.ZERO, "y": -1.5, "pi": 0.1, "c": false, "g": true, "a": true, "w": "operator", "seq": 77},
+	}
+	var obj_s: Dictionary = {"st": GameEnums.ObjectiveState.DEPLOYED, "cid": -1, "site": "B", "pos": Vector3(21.0, 0.1, -3.5), "cd": 32.5, "half": true, "iprog": 0.5, "iactor": big_peer_id}
+	var snap_bytes: PackedByteArray = NetCodec.encode_snapshot(12.345, pstates, obj_s, 18.25, 240.0)
+	var snap_dec: Dictionary = NetCodec.decode_snapshot(snap_bytes)
+	var sp1: Dictionary = (snap_dec["players"] as Dictionary).get(1, {}) as Dictionary
+	var sp2: Dictionary = (snap_dec["players"] as Dictionary).get(big_peer_id, {}) as Dictionary
+	var obj_d: Dictionary = snap_dec.get("obj", {}) as Dictionary
+	_check(not snap_dec.is_empty() and snap_bytes.size() == NetCodec.SNAP_HEADER_SIZE + NetCodec.SNAP_OBJ_SIZE + 2 * NetCodec.SNAP_PLAYER_SIZE, "NetCodec packs snapshot into compact binary frame")
+	_check(not sp1.is_empty() and is_equal_approx((sp1["p"] as Vector3).x, 1.25) and is_equal_approx((sp1["v"] as Vector3).x, 4.0) and bool(sp1["c"]) and not bool(sp1["g"]) and str(sp1["w"]) == "vandal" and int(sp1["seq"]) == 420, "NetCodec round-trips player state with exact pos/vel/seq/weapon")
+	_check(not sp2.is_empty() and str(sp2["w"]) == "operator" and int(obj_d.get("iactor", -1)) == big_peer_id and str(obj_d.get("site", "")) == "B" and bool(obj_d.get("half", false)), "NetCodec preserves 31-bit ENet peer IDs and objective flags")
+	_check(NetCodec.decode_snapshot(snap_bytes.slice(0, 18)).is_empty(), "NetCodec rejects truncated snapshot packet safely")
+
+	# LagCompensation exact view-timestamp rewind clamping
+	_check(is_equal_approx(LagCompensation.compute_clamped_rewind(10.0, 9.95, 10), 0.05), "LagComp uses exact view timestamp on LAN (50ms)")
+	_check(is_equal_approx(LagCompensation.compute_clamped_rewind(10.0, 9.87, 60), 0.13), "LagComp covers RTT/2 + adaptive interp on Wi-Fi (130ms)")
+	_check(LagCompensation.compute_clamped_rewind(10.0, 9.0, 4) <= LagCompensation.MAX_REWIND_SECONDS and LagCompensation.compute_clamped_rewind(10.0, 9.0, 4) < 0.21, "LagComp clamps spoofed old view timestamps for low-ping peers")
+	_check(is_equal_approx(LagCompensation.compute_clamped_rewind(10.0, -1.0, 40), 0.02 + SnapshotInterpolator.DEFAULT_INTERP_DELAY), "LagComp falls back to RTT/2 + default interp when view_time unset")
+
+	# NetCodec compact redundant shot batch encode/decode + out-of-order deduplication
+	var sh_dirs_rifle: PackedVector3Array = PackedVector3Array([Vector3(0, 0, -1)])
+	var sh_dirs_shotgun: PackedVector3Array = PackedVector3Array([Vector3(0, 0, -1), Vector3(0.1, 0, -1), Vector3(-0.1, 0.05, -1)])
+	var shot_batch: Array[Dictionary] = [
+		{"seq": 10, "wid": "vandal", "is_alt": false, "view_time": 12.34, "origin": Vector3(1.0, 1.6, 2.0), "dirs": sh_dirs_rifle},
+		{"seq": 11, "wid": "bucky", "is_alt": true, "view_time": 12.36, "origin": Vector3(1.2, 1.6, 2.1), "dirs": sh_dirs_shotgun},
+	]
+	var shot_bytes: PackedByteArray = NetCodec.encode_shots(shot_batch)
+	var shot_dec: Array[Dictionary] = NetCodec.decode_shots(shot_bytes)
+	_check(shot_dec.size() == 2 and int(shot_dec[0]["seq"]) == 10 and str(shot_dec[0]["wid"]) == "vandal" and not bool(shot_dec[0]["is_alt"]), "NetCodec round-trips rifle shot cleanly")
+	_check(int(shot_dec[1]["seq"]) == 11 and str(shot_dec[1]["wid"]) == "bucky" and bool(shot_dec[1]["is_alt"]) and (shot_dec[1]["dirs"] as PackedVector3Array).size() == 3, "NetCodec round-trips multi-pellet alt-fire shot cleanly")
+	_check(NetCodec.decode_shots(shot_bytes.slice(0, 10)).is_empty(), "NetCodec rejects truncated shot packet safely")
+	var dedup: Dictionary = {"max": 0, "seen": {}}
+	_check(NetCodec.accept_shot_seq(dedup, 5) and NetCodec.accept_shot_seq(dedup, 4) and not NetCodec.accept_shot_seq(dedup, 5) and not NetCodec.accept_shot_seq(dedup, 4), "Shot deduplication handles out-of-order redundant Wi-Fi packets once each")
+
+func _test_jolt_lag_comp_rewind() -> void:
+	var target: PlayerController = PlayerController.new()
+	add_child(target)
+	target.configure(42, "RewindTarget", GameEnums.Team.DEFENDERS, false, true, false)
+	target.respawn_at(Vector3(0.0, 0.02, 0.0), 0.0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	var lc: LagCompensation = LagCompensation.new()
+	var map_players: Dictionary = {42: target}
+	lc.record_frame(1.0, map_players)
+
+	# Move target 5m right and let Jolt index the new position
+	target.global_position = Vector3(5.0, 0.02, 0.0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	lc.record_frame(1.1, map_players)
+
+	var space: PhysicsDirectSpaceState3D = target.get_world_3d().direct_space_state
+	var q_old: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(Vector3(0.0, 1.62, 2.0), Vector3(0.0, 1.62, -2.0), GameEnums.LAYER_HITBOX)
+	q_old.collide_with_areas = true
+	q_old.collide_with_bodies = false
+	var q_new: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(Vector3(5.0, 1.62, 2.0), Vector3(5.0, 1.62, -2.0), GameEnums.LAYER_HITBOX)
+	q_new.collide_with_areas = true
+	q_new.collide_with_bodies = false
+
+	var hit_rewound: Dictionary = lc.execute_rewound(1, 0.1, 1.1, map_players, func() -> Dictionary:
+		return space.intersect_ray(q_old)
+	)
+	_check(not hit_rewound.is_empty() and int((hit_rewound["collider"] as Area3D).get_meta("hit_zone", -1)) == GameEnums.HitZone.HEAD, "Jolt same-frame lag-comp rewind hits rewound HeadHitbox")
+
+	var hit_old_after: Dictionary = space.intersect_ray(q_old)
+	var hit_new_after: Dictionary = space.intersect_ray(q_new)
+	_check(hit_old_after.is_empty() and not hit_new_after.is_empty(), "Jolt lag-comp immediately restores HeadHitbox to live position")
+	target.queue_free()
 
 func _test_input_sanitization() -> void:
 	var dirty: Dictionary = {"seq": 5, "mx": 99.0, "my": -99.0, "yaw": NAN, "pitch": INF, "btn": 0xFFFFFF}
@@ -1028,3 +1201,83 @@ func _test_kill_animations() -> void:
 	lp.respawn_at(Vector3.ZERO, 0.0)
 	_check(not lp.visual.visible and lp.viewmodel.visible and not lp._death_anim_triggered, "Respawning local player restores 1st-person visibility")
 	lp.queue_free()
+
+func _test_recoil_camera_alignment() -> void:
+	var p: PlayerController = PlayerController.new()
+	add_child(p)
+	p.configure(1, "RecoilTester", GameEnums.Team.ATTACKERS, true, true, false)
+	p.respawn_at(Vector3.ZERO, 0.35)
+	p.aim_pitch = deg_to_rad(-4.0)
+	var vandal: WeaponResource = WeaponRegistry.get_weapon("vandal")
+	p.weapon_ctrl.equip(vandal, vandal.magazine_size, vandal.reserve_ammo, true)
+
+	# Verify Phantom first 5 shots are recoilless (zero recoil_offset before shot 5 finishes)
+	var phantom: WeaponResource = WeaponRegistry.get_weapon("phantom")
+	p.weapon_ctrl.equip(phantom, phantom.magazine_size, phantom.reserve_ammo, true)
+	var dt: float = 1.0 / 60.0
+	var ph_shots: int = 0
+	var ph_first_five_zero: bool = true
+	for i: int in range(60):
+		var before_ro: Vector2 = p.weapon_ctrl.recoil_offset
+		var res_p: Dictionary = p.weapon_ctrl.step(dt, true, false, false, 0.0, true, false, p.get_eye_position(), p.get_aim_basis(), 200 + i)
+		if bool(res_p["fired"]):
+			ph_shots += 1
+			if ph_shots <= 5 and before_ro != Vector2.ZERO:
+				ph_first_five_zero = false
+			if ph_shots == 5:
+				break
+	_check(ph_shots == 5 and ph_first_five_zero and p.weapon_ctrl.recoil_offset.x > 0.0, "Phantom first 5 shots are recoilless, then climbs on shot 6")
+
+	# Equip Vandal and simulate spray past 12 shots to verify plateau + side-to-side sway
+	p.weapon_ctrl.equip(vandal, vandal.magazine_size, vandal.reserve_ammo, true)
+	var base_pitch: float = p.aim_pitch
+	var v_shots: int = 0
+	var v_first_three_zero: bool = true
+	var max_pitch_at_12: float = 0.0
+	var max_pitch_after_12: float = 0.0
+	var min_yaw_after_12: float = 999.0
+	var max_yaw_after_12: float = -999.0
+	for i: int in range(150):
+		var before_v: Vector2 = p.weapon_ctrl.recoil_offset
+		var res_v: Dictionary = p.weapon_ctrl.step(dt, true, false, false, 0.0, true, false, p.get_eye_position(), p.get_aim_basis(), 500 + i)
+		p._process(dt)
+		if bool(res_v["fired"]):
+			v_shots += 1
+			if v_shots <= 3 and before_v != Vector2.ZERO:
+				v_first_three_zero = false
+			if v_shots == 12:
+				max_pitch_at_12 = before_v.x
+			elif v_shots > 12:
+				max_pitch_after_12 = maxf(max_pitch_after_12, before_v.x)
+				min_yaw_after_12 = minf(min_yaw_after_12, before_v.y)
+				max_yaw_after_12 = maxf(max_yaw_after_12, before_v.y)
+			if v_shots >= 24:
+				break
+
+	var ro: Vector2 = p.weapon_ctrl.recoil_offset
+	_check(v_first_three_zero, "Vandal first 3 shots are recoilless")
+	_check(max_pitch_at_12 > 6.5 and max_pitch_at_12 < 8.5 and is_equal_approx(max_pitch_after_12, max_pitch_at_12), "Vandal recoil maxes out at shot 12 (%.2f deg) with zero extra vertical climb" % max_pitch_at_12)
+	_check(min_yaw_after_12 < -0.5 and max_yaw_after_12 > 0.5, "Vandal recoil goes side-to-side after shot 12 (yaw %.2f..%.2f deg)" % [min_yaw_after_12, max_yaw_after_12])
+	var cam_pitch_deg: float = rad_to_deg(p.camera_pivot.rotation.x - base_pitch)
+	var cam_yaw_deg: float = rad_to_deg(p.camera_pivot.rotation.y)
+	_check(absf(cam_pitch_deg - ro.x) < 1.0, "Camera pitch tracks bullet recoil_offset upward (cam=+%.2f deg, bullet=+%.2f deg)" % [cam_pitch_deg, ro.x])
+	_check(absf(cam_yaw_deg - ro.y) < 0.8, "Camera yaw tracks bullet recoil_offset horizontally (cam=%.2f deg, bullet=%.2f deg)" % [cam_yaw_deg, ro.y])
+
+	# Let camera finish catching up to current recoil_offset (no more shots) before reset delay expires
+	for _i: int in range(8):
+		p.weapon_ctrl.step(dt, false, false, false, 0.0, true, false, p.get_eye_position(), p.get_aim_basis(), 900)
+		p._process(dt)
+	ro = p.weapon_ctrl.recoil_offset
+	var aim_basis: Basis = p.get_aim_basis()
+	var recoil_basis: Basis = aim_basis.rotated(aim_basis.x.normalized(), deg_to_rad(ro.x)).rotated(Vector3.UP, deg_to_rad(ro.y))
+	var shot_fwd: Vector3 = -recoil_basis.z.normalized()
+	var cam_fwd: Vector3 = -p.camera.global_transform.basis.z.normalized()
+	_check(cam_fwd.dot(shot_fwd) > 0.9995, "Camera & barrel axis aligns with actual recoil-shifted shot direction (dot=%.6f)" % cam_fwd.dot(shot_fwd))
+
+	# Wait for recoil to fully recover after stopping fire
+	for _i: int in range(120):
+		p.weapon_ctrl.step(dt, false, false, false, 0.0, true, false, p.get_eye_position(), p.get_aim_basis(), 999)
+		p._process(dt)
+	_check(p.weapon_ctrl.recoil_offset == Vector2.ZERO, "Weapon recoil_offset recovers to zero after firing stops")
+	_check(absf(p.camera_pivot.rotation.x - base_pitch) < deg_to_rad(0.05) and absf(p.camera_pivot.rotation.y) < deg_to_rad(0.05), "Camera drifts smoothly back to original aim angle after firing stops")
+	p.queue_free()

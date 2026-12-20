@@ -16,6 +16,17 @@ signal peer_game_world_ready(peer_id: int)
 
 const DISCOVERY_MAGIC: String = "FPS_LAN_V1"
 
+# Dedicated ENet channels prevent head-of-line blocking on Wi-Fi packet loss:
+# 0 = reliable ordered state/round/economy/lobby/chat
+# 1 = unreliable world snapshots & redundant client inputs
+# 2 = reliable combat/hit confirms/health sync
+# 3 = unreliable cosmetics, tracers, impacts, ping/pong
+const NET_CHANNEL_COUNT: int = 4
+const CH_STATE: int = 0
+const CH_SNAPSHOT: int = 1
+const CH_COMBAT: int = 2
+const CH_COSMETIC: int = 3
+
 var enet_peer: ENetMultiplayerPeer = null
 var is_hosting: bool = false
 var is_connected_client: bool = false
@@ -31,6 +42,7 @@ var _udp_listen: PacketPeerUDP = null
 var _udp_query: PacketPeerUDP = null
 var _query_timer: float = 0.0
 var _ping_timer: float = 0.0
+var _stats_timer: float = 0.0
 var _discovered: Dictionary = {} # "ip:port" -> info dict
 var _is_scanning: bool = false
 var _next_bot_id: int = 9001
@@ -82,7 +94,14 @@ func _process(delta: float) -> void:
 			send_lan_probe()
 			_prune_and_emit_servers()
 
-	# Periodic ping measurement
+	# Fast ENet transport stats polling (RTT, jitter, packet loss) every 250ms
+	if (is_connected_client or is_hosting) and enet_peer != null:
+		_stats_timer += delta
+		if _stats_timer >= 0.25:
+			_stats_timer = 0.0
+			_poll_enet_stats()
+
+	# Periodic ping measurement fallback & scoreboard sync
 	if is_connected_client or is_hosting:
 		_ping_timer += delta
 		if _ping_timer >= 1.0:
@@ -145,7 +164,7 @@ func host_game(port: int = GameEnums.DEFAULT_PORT, max_players: int = 10, dedica
 	GameState.is_offline_practice = false
 
 	enet_peer = ENetMultiplayerPeer.new()
-	var err: Error = enet_peer.create_server(port, maxi(2, max_players))
+	var err: Error = enet_peer.create_server(port, maxi(2, max_players), NET_CHANNEL_COUNT)
 	if err != OK:
 		enet_peer = null
 		connection_failed.emit("Failed to host on port %d (error %d)" % [port, err])
@@ -178,7 +197,7 @@ func join_game(ip: String, port: int = GameEnums.DEFAULT_PORT) -> Error:
 	GameState.is_offline_practice = false
 
 	enet_peer = ENetMultiplayerPeer.new()
-	var err: Error = enet_peer.create_client(ip, port)
+	var err: Error = enet_peer.create_client(ip, port, NET_CHANNEL_COUNT)
 	if err != OK:
 		enet_peer = null
 		connection_failed.emit("Failed to connect to %s:%d (error %d)" % [ip, port, err])
@@ -488,6 +507,35 @@ func _apply_team_change(pid: int, new_team: int) -> void:
 	players_updated.emit()
 	_rpc_sync_players.rpc(players)
 
+func _poll_enet_stats() -> void:
+	if enet_peer == null or not is_network_active():
+		return
+	if is_connected_client and not is_hosting:
+		var srv_peer: ENetPacketPeer = enet_peer.get_peer(1)
+		if srv_peer != null and srv_peer.get_state() == ENetPacketPeer.STATE_CONNECTED:
+			var rtt: int = int(srv_peer.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
+			var rtt_var: float = float(srv_peer.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME_VARIANCE))
+			var loss_raw: float = float(srv_peer.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS))
+			var loss_pct: float = clampf((loss_raw / 65536.0) * 100.0, 0.0, 100.0)
+			if rtt > 0:
+				diagnostics.ping_ms = clampi(rtt, 0, 2000)
+			diagnostics.jitter_ms = clampf(rtt_var, 0.0, 500.0)
+			diagnostics.packet_loss_pct = loss_pct
+	elif is_hosting:
+		for pid_v: Variant in players.keys():
+			var pid: int = int(pid_v)
+			if pid == 1 or bool(players[pid].get("is_bot", false)):
+				continue
+			var cpeer: ENetPacketPeer = enet_peer.get_peer(pid)
+			if cpeer != null and cpeer.get_state() == ENetPacketPeer.STATE_CONNECTED:
+				var rtt: int = int(cpeer.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
+				var rtt_var: float = float(cpeer.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME_VARIANCE))
+				var loss_raw: float = float(cpeer.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS))
+				if rtt > 0:
+					players[pid]["ping"] = clampi(rtt, 0, 2000)
+				players[pid]["jitter"] = clampf(rtt_var, 0.0, 500.0)
+				players[pid]["loss"] = clampf((loss_raw / 65536.0) * 100.0, 0.0, 100.0)
+
 func _broadcast_pings() -> void:
 	var ping_map: Dictionary = {}
 	for pid: int in players.keys():
@@ -588,31 +636,33 @@ func _rpc_client_game_world_left() -> void:
 func _rpc_server_game_world_state(active: bool) -> void:
 	server_in_game_world = active
 
-@rpc("any_peer", "unreliable")
+@rpc("any_peer", "unreliable", "call_remote", 3)
 func _rpc_ping(client_msec: int) -> void:
 	if not is_hosting:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
 	_rpc_pong.rpc_id(sender, client_msec)
 
-@rpc("authority", "unreliable")
+@rpc("authority", "unreliable", "call_remote", 3)
 func _rpc_pong(client_msec: int) -> void:
 	var rtt: int = clampi(Time.get_ticks_msec() - client_msec, 0, 2000)
-	diagnostics.ping_ms = rtt
+	if diagnostics.ping_ms <= 0:
+		diagnostics.ping_ms = rtt
 	_rpc_report_ping.rpc_id(1, rtt)
 
-@rpc("any_peer", "unreliable")
+@rpc("any_peer", "unreliable", "call_remote", 3)
 func _rpc_report_ping(rtt_ms: int) -> void:
 	if not is_hosting:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
-	if players.has(sender):
+	if players.has(sender) and int(players[sender].get("ping", 0)) <= 0:
 		players[sender]["ping"] = clampi(rtt_ms, 0, 2000)
 
-@rpc("authority", "unreliable")
+@rpc("authority", "unreliable", "call_remote", 3)
 func _rpc_sync_pings(ping_map: Dictionary) -> void:
 	for pid_var: Variant in ping_map.keys():
 		var pid: int = int(pid_var)
 		if players.has(pid):
 			players[pid]["ping"] = int(ping_map[pid_var])
-	diagnostics.ping_ms = int(players.get(get_local_peer_id(), {}).get("ping", diagnostics.ping_ms))
+	if diagnostics.ping_ms <= 0:
+		diagnostics.ping_ms = int(players.get(get_local_peer_id(), {}).get("ping", diagnostics.ping_ms))

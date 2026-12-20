@@ -72,6 +72,7 @@ func reconcile(
 		if stale_err > HARD_SNAP_THRESHOLD:
 			player.apply_authoritative_state(server_pos, server_vel, server_grounded, server_crouched)
 			player.reset_prediction_visual_offset()
+			player.reset_phys_interp_prev()
 			_history.clear()
 			return true
 		return false
@@ -125,6 +126,8 @@ func reconcile(
 	last_reconcile_offset = correction
 	if correction.length() <= HARD_SNAP_THRESHOLD and correction.length_squared() > 0.000001:
 		player.add_prediction_visual_offset(-correction)
+		player.shift_phys_interp_prev(correction)
 	elif correction.length() > HARD_SNAP_THRESHOLD:
 		player.reset_prediction_visual_offset()
+		player.reset_phys_interp_prev()
 	return true
