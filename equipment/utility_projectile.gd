@@ -10,9 +10,19 @@ var max_flight_time: float = 1.15
 var _age: float = 0.0
 var _bounced: bool = false
 var _done: bool = false
+var _visual_root: Node3D = null
+var _trail_timer: float = 0.0
 
 static var _can_mesh: CylinderMesh = null
-static var _mat_by_kind: Dictionary = {}
+static var _collar_mesh: CylinderMesh = null
+static var _band_mesh: CylinderMesh = null
+static var _cap_mesh: CylinderMesh = null
+static var _trail_quad: QuadMesh = null
+static var _body_mat: StandardMaterial3D = null
+static var _collar_mat: StandardMaterial3D = null
+static var _band_by_kind: Dictionary = {}
+static var _trail_shader: Shader = null
+static var _trail_color_by_kind: Dictionary = {}
 
 static func prewarm() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -23,26 +33,104 @@ static func get_warmup_materials() -> Array[Material]:
 	if DisplayServer.get_name() == "headless":
 		return []
 	_ensure_shared()
-	var out: Array[Material] = []
-	for v: Variant in _mat_by_kind.values():
+	var out: Array[Material] = [_body_mat, _collar_mat]
+	for v: Variant in _band_by_kind.values():
 		out.append(v as Material)
+	var tm: ShaderMaterial = ShaderMaterial.new()
+	tm.shader = _trail_shader
+	out.append(tm)
 	return out
 
 static func _ensure_shared() -> void:
 	if _can_mesh != null:
 		return
 	_can_mesh = CylinderMesh.new()
-	_can_mesh.top_radius = 0.065
-	_can_mesh.bottom_radius = 0.065
-	_can_mesh.height = 0.18
-	_mat_by_kind[GameEnums.UtilityType.SMOKE] = MapBuilderHelper.make_mat(Color(0.75, 0.78, 0.82), 0.35, 0.4)
-	_mat_by_kind[GameEnums.UtilityType.FLASH] = MapBuilderHelper.make_mat(Color(0.98, 0.92, 0.35), 0.35, 0.4)
-	_mat_by_kind[GameEnums.UtilityType.DISRUPT] = MapBuilderHelper.make_mat(Color(0.32, 0.58, 1.0), 0.35, 0.4)
-	var molly_mat: StandardMaterial3D = MapBuilderHelper.make_mat(Color(1.0, 0.38, 0.08), 0.35, 0.4)
-	molly_mat.emission_enabled = true
-	molly_mat.emission = Color(1.0, 0.42, 0.08)
-	molly_mat.emission_energy_multiplier = 2.4
-	_mat_by_kind[GameEnums.UtilityType.MOLLY] = molly_mat
+	_can_mesh.top_radius = 0.058
+	_can_mesh.bottom_radius = 0.058
+	_can_mesh.height = 0.17
+	_can_mesh.radial_segments = 14
+
+	_collar_mesh = CylinderMesh.new()
+	_collar_mesh.top_radius = 0.066
+	_collar_mesh.bottom_radius = 0.066
+	_collar_mesh.height = 0.026
+	_collar_mesh.radial_segments = 14
+
+	_band_mesh = CylinderMesh.new()
+	_band_mesh.top_radius = 0.063
+	_band_mesh.bottom_radius = 0.063
+	_band_mesh.height = 0.042
+	_band_mesh.radial_segments = 14
+
+	_cap_mesh = CylinderMesh.new()
+	_cap_mesh.top_radius = 0.036
+	_cap_mesh.bottom_radius = 0.046
+	_cap_mesh.height = 0.032
+	_cap_mesh.radial_segments = 12
+
+	_trail_quad = QuadMesh.new()
+	_trail_quad.size = Vector2(0.18, 0.18)
+
+	_body_mat = MapBuilderHelper.make_mat(Color(0.14, 0.16, 0.19), 0.34, 0.62)
+	_collar_mat = MapBuilderHelper.make_mat(Color(0.46, 0.50, 0.55), 0.28, 0.80)
+
+	var smoke_band: StandardMaterial3D = MapBuilderHelper.make_mat(Color(0.84, 0.72, 0.58), 0.32, 0.2)
+	smoke_band.emission_enabled = true
+	smoke_band.emission = Color(0.92, 0.74, 0.52)
+	smoke_band.emission_energy_multiplier = 0.85
+	_band_by_kind[GameEnums.UtilityType.SMOKE] = smoke_band
+
+	var flash_band: StandardMaterial3D = MapBuilderHelper.make_mat(Color(1.0, 0.86, 0.32), 0.24, 0.2)
+	flash_band.emission_enabled = true
+	flash_band.emission = Color(1.0, 0.80, 0.28)
+	flash_band.emission_energy_multiplier = 1.6
+	_band_by_kind[GameEnums.UtilityType.FLASH] = flash_band
+
+	var disrupt_band: StandardMaterial3D = MapBuilderHelper.make_mat(Color(0.32, 0.76, 1.0), 0.26, 0.3)
+	disrupt_band.emission_enabled = true
+	disrupt_band.emission = Color(0.36, 0.82, 1.0)
+	disrupt_band.emission_energy_multiplier = 1.45
+	_band_by_kind[GameEnums.UtilityType.DISRUPT] = disrupt_band
+
+	var molly_band: StandardMaterial3D = MapBuilderHelper.make_mat(Color(1.0, 0.42, 0.08), 0.22, 0.25)
+	molly_band.emission_enabled = true
+	molly_band.emission = Color(1.0, 0.46, 0.10)
+	molly_band.emission_energy_multiplier = 2.0
+	_band_by_kind[GameEnums.UtilityType.MOLLY] = molly_band
+
+	_trail_color_by_kind[GameEnums.UtilityType.SMOKE] = Color(0.88, 0.78, 0.66, 0.45)
+	_trail_color_by_kind[GameEnums.UtilityType.FLASH] = Color(1.0, 0.86, 0.38, 0.62)
+	_trail_color_by_kind[GameEnums.UtilityType.DISRUPT] = Color(0.42, 0.82, 1.0, 0.56)
+	_trail_color_by_kind[GameEnums.UtilityType.MOLLY] = Color(1.0, 0.48, 0.12, 0.72)
+
+	_trail_shader = Shader.new()
+	_trail_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+uniform vec4 tint : source_color = vec4(1.0, 0.82, 0.45, 0.6);
+uniform float alpha_val = 1.0;
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		INV_VIEW_MATRIX[0],
+		INV_VIEW_MATRIX[1],
+		INV_VIEW_MATRIX[2],
+		MODEL_MATRIX[3]
+	);
+	MODELVIEW_MATRIX = MODELVIEW_MATRIX * mat4(
+		vec4(length(MODEL_MATRIX[0].xyz), 0.0, 0.0, 0.0),
+		vec4(0.0, length(MODEL_MATRIX[1].xyz), 0.0, 0.0),
+		vec4(0.0, 0.0, length(MODEL_MATRIX[2].xyz), 0.0),
+		vec4(0.0, 0.0, 0.0, 1.0)
+	);
+}
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float d = length(p);
+	float glow = pow(clamp(1.0 - d, 0.0, 1.0), 2.1);
+	ALBEDO = tint.rgb * 1.15;
+	ALPHA = clamp(glow * tint.a * alpha_val, 0.0, 0.90);
+}
+"""
 
 func setup(u_kind: int, p_thrower: int, origin: Vector3, dir: Vector3, is_lob: bool = false) -> void:
 	kind = u_kind
@@ -67,10 +155,35 @@ func setup(u_kind: int, p_thrower: int, origin: Vector3, dir: Vector3, is_lob: b
 
 	if DisplayServer.get_name() != "headless":
 		_ensure_shared()
-		var mi: MeshInstance3D = MeshInstance3D.new()
-		mi.mesh = _can_mesh
-		mi.material_override = _mat_by_kind.get(kind, _mat_by_kind[GameEnums.UtilityType.SMOKE]) as Material
-		add_child(mi)
+		_visual_root = Node3D.new()
+		add_child(_visual_root)
+
+		var body: MeshInstance3D = MeshInstance3D.new()
+		body.mesh = _can_mesh
+		body.material_override = _body_mat
+		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_visual_root.add_child(body)
+
+		var band: MeshInstance3D = MeshInstance3D.new()
+		band.mesh = _band_mesh
+		band.material_override = _band_by_kind.get(kind, _band_by_kind[GameEnums.UtilityType.SMOKE]) as Material
+		band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_visual_root.add_child(band)
+
+		for y_off: float in [-0.068, 0.068]:
+			var collar: MeshInstance3D = MeshInstance3D.new()
+			collar.mesh = _collar_mesh
+			collar.position = Vector3(0.0, y_off, 0.0)
+			collar.material_override = _collar_mat
+			collar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_visual_root.add_child(collar)
+
+		var cap: MeshInstance3D = MeshInstance3D.new()
+		cap.mesh = _cap_mesh
+		cap.position = Vector3(0.0, 0.095, 0.0)
+		cap.material_override = _collar_mat
+		cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_visual_root.add_child(cap)
 
 func _physics_process(delta: float) -> void:
 	if _done:
@@ -100,9 +213,41 @@ func _physics_process(delta: float) -> void:
 			if kind == GameEnums.UtilityType.DISRUPT and col.get_normal().y > 0.65:
 				_trigger()
 				return
+	if _visual_root != null:
+		_visual_root.rotation.x += delta * 9.5
+		_visual_root.rotation.z += delta * 4.2
+	if DisplayServer.get_name() != "headless" and velocity.length_squared() > 2.0:
+		_trail_timer -= delta
+		if _trail_timer <= 0.0:
+			_trail_timer = 0.028 if kind == GameEnums.UtilityType.MOLLY else 0.036
+			_spawn_trail_wisp()
 	fuse_timer -= delta
 	if fuse_timer <= 0.0:
 		_trigger()
+
+func _spawn_trail_wisp() -> void:
+	var p: Node = get_parent()
+	if p == null:
+		return
+	_ensure_shared()
+	var wisp: MeshInstance3D = MeshInstance3D.new()
+	wisp.mesh = _trail_quad
+	wisp.scale = Vector3.ONE * (1.25 if kind == GameEnums.UtilityType.MOLLY else 0.92)
+	wisp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = _trail_shader
+	var base_c: Color = _trail_color_by_kind.get(kind, Color(0.88, 0.78, 0.66, 0.45)) as Color
+	mat.set_shader_parameter("tint", base_c)
+	mat.set_shader_parameter("alpha_val", 0.85)
+	wisp.material_override = mat
+	p.add_child(wisp)
+	wisp.global_position = global_position
+	var tw: Tween = wisp.create_tween()
+	tw.tween_property(wisp, "scale", Vector3.ONE * 0.14, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_method(func(v: float) -> void:
+		mat.set_shader_parameter("alpha_val", v)
+	, 0.85, 0.0, 0.22)
+	tw.tween_callback(wisp.queue_free)
 
 func _trigger() -> void:
 	if _done:

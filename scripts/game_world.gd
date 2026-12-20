@@ -52,6 +52,10 @@ var _death_cam_active: bool = false
 var _death_cam_timer: float = 0.0
 var _death_cam_duration: float = 2.0
 var _death_cam_back_dir: Vector3 = Vector3(0.0, 0.0, 1.0)
+var _death_cam_start_pos: Vector3 = Vector3.ZERO
+var _death_cam_start_look: Vector3 = Vector3.ZERO
+var _death_cam_start_fov: float = SettingsManager.LOCKED_HORIZONTAL_FOV
+var _death_cam_tilt_sign: float = 1.0
 var _death_cam_victim_id: int = -1
 
 # UI state
@@ -75,6 +79,10 @@ var _cached_revealed_enemies: Array[Vector3] = []
 var _scoreboard_refresh_timer: float = 0.0
 var _last_scoreboard_open: bool = false
 var _warmup_node: Node3D = null
+var _active_blast: bool = false
+var _blast_pos: Vector3 = Vector3.ZERO
+var _blast_elapsed: float = 0.0
+var _blast_killed_ids: Dictionary = {}
 
 func _ready() -> void:
 	_entities_root = Node3D.new()
@@ -595,10 +603,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_scoreboard_open = true
 		elif not _get_local_player_alive() and mode.has_rounds() and not _is_ui_blocking_mouse():
 			if kev_code == KEY_LEFT or kev_code == KEY_A:
-				_death_cam_active = false
+				_stop_death_cam()
 				_cycle_spectator(-1)
 			elif kev_code == KEY_RIGHT or kev_code == KEY_D:
-				_death_cam_active = false
+				_stop_death_cam()
 				_cycle_spectator(1)
 
 func _get_local_player() -> PlayerController:
@@ -864,9 +872,9 @@ func _physics_process(delta: float) -> void:
 
 		# Mode ticks
 		if mode.has_rounds():
-			round_mgr.step(delta)
 			if round_mgr.phase == GameEnums.RoundPhase.OBJECTIVE_PLANTED:
 				obj_mgr.step_countdown(delta)
+			round_mgr.step(delta)
 			if round_mgr.phase == GameEnums.RoundPhase.ACTIVE or round_mgr.phase == GameEnums.RoundPhase.OBJECTIVE_PLANTED:
 				var att_a: int = 0
 				var def_a: int = 0
@@ -918,6 +926,9 @@ func _physics_process(delta: float) -> void:
 						var axf: Transform3D = map.get_spawn_for(GameEnums.Team.ATTACKERS, 0)
 						(players[pid_i] as PlayerController).respawn_at(axf.origin, axf.basis.get_euler().y, false, true)
 
+		if _active_blast:
+			_step_objective_blast(delta)
+
 		# Broadcast 30 Hz world state snapshots to remote clients
 		if NetworkManager.is_network_active():
 			_heal_sync_accum += delta
@@ -963,6 +974,9 @@ func _on_round_start(rnum: int) -> void:
 	map.set_barriers_active(true)
 	assists_ledger.clear()
 	_round_kill_streak.clear()
+	_active_blast = false
+	_blast_elapsed = 0.0
+	_blast_killed_ids.clear()
 	_clear_dropped_weapons()
 	_clear_active_utility_entities()
 	_local_death_report = ""
@@ -1022,7 +1036,7 @@ func _on_phase_changed(phase: int, _timer: float, _rnum: int) -> void:
 		if _buy_open:
 			_close_buy_menu()
 		if hud != null:
-			hud.show_banner("ROUND LIVE", 1.8, UITheme.ACCENT_GREEN)
+			hud.show_banner("ROUND LIVE", 1.6, UITheme.ACCENT_GREEN)
 			AudioManager.play_2d("round_start", -6.0)
 	elif phase == GameEnums.RoundPhase.PREPARATION:
 		map.set_barriers_active(true)
@@ -1030,14 +1044,17 @@ func _on_phase_changed(phase: int, _timer: float, _rnum: int) -> void:
 			obj_mgr.cancel_any_interaction()
 		if hud != null:
 			hud.update_interact(false, "", 0.0, false, -1.0)
-			hud.show_banner("ROUND %d — BUY PHASE (B)" % round_mgr.round_number, 2.5, UITheme.TEXT_MAIN)
+			hud.show_banner("ROUND %d — BUY PHASE (%s)" % [round_mgr.round_number, SettingsManager.get_keybind_label("buy_menu")], 2.4, UITheme.TEXT_MAIN)
 			hud.set_damage_report(false, "")
 			hud.set_spectator(false)
 	elif phase == GameEnums.RoundPhase.ROUND_END or phase == GameEnums.RoundPhase.HALFTIME or phase == GameEnums.RoundPhase.MATCH_END:
+		if _smoke_tablet_open:
+			_close_smoke_tablet()
 		if NetworkManager.is_server() and obj_mgr != null:
 			obj_mgr.cancel_any_interaction()
 		if hud != null:
 			hud.update_interact(false, "", 0.0, false, -1.0)
+			hud.set_prompt("")
 	if NetworkManager.is_server() and NetworkManager.is_network_active():
 		_rpc_ready_peers(&"_rpc_sync_round_state", [round_mgr.get_state_dict(), economy_mgr.get_snapshot()])
 
@@ -1227,12 +1244,12 @@ func _server_resolve_shot(shooter: PlayerController, w: WeaponResource, origin: 
 						if hud != null:
 							hud.crosshair.trigger_hitmarker(hz == GameEnums.HitZone.HEAD)
 							if tkilled:
-								var t_stk: int = (int(_round_kill_streak.get(1, 0)) % 5) + 1
+								var t_stk: int = (int(_round_kill_streak.get(1, 0)) % KillIndicatorUI.MAX_TIER) + 1
 								_round_kill_streak[1] = t_stk
-								hud.kill_indicator.trigger_kill(t_stk, hz == GameEnums.HitZone.HEAD, "TARGET")
-								AudioManager.play_kill_streak(t_stk)
+								_trigger_local_kill_fx(t_stk, hz == GameEnums.HitZone.HEAD, "TARGET")
 							else:
-								AudioManager.play_2d("hit_head" if hz == GameEnums.HitZone.HEAD else "hit_body", -4.0)
+								var t_pitch: float = randf_range(0.99, 1.02) if hz == GameEnums.HitZone.HEAD else randf_range(0.97, 1.03)
+								AudioManager.play_2d("hit_head" if hz == GameEnums.HitZone.HEAD else "hit_body", -4.0, t_pitch)
 				elif area.has_meta("player_id"):
 					if mode.has_rounds() and round_mgr.phase == GameEnums.RoundPhase.PREPARATION:
 						continue
@@ -1269,40 +1286,55 @@ func _record_assist(victim_id: int, attacker_id: int) -> void:
 		list.append(attacker_id)
 	assists_ledger[victim_id] = list
 
+func _trigger_local_kill_fx(streak: int, is_hs: bool, victim_name: String) -> void:
+	if hud == null:
+		return
+	hud.kill_indicator.trigger_kill(streak, is_hs, victim_name)
+	if not GameState.is_dedicated_server:
+		AudioManager.play_kill_streak(streak)
+
 func _notify_hit_confirm(shooter_id: int, is_hs: bool, killed: bool) -> void:
 	if shooter_id == NetworkManager.get_local_peer_id() and hud != null:
 		hud.crosshair.trigger_hitmarker(is_hs)
 		if not killed:
-			AudioManager.play_2d("hit_head" if is_hs else "hit_body", -4.0)
+			var h_pitch: float = randf_range(0.99, 1.02) if is_hs else randf_range(0.97, 1.03)
+			AudioManager.play_2d("hit_head" if is_hs else "hit_body", -4.0, h_pitch)
 	elif NetworkManager.is_network_active() and shooter_id != 1:
 		var sp: PlayerController = players.get(shooter_id, null) as PlayerController
 		if sp != null and not sp.is_bot:
 			_rpc_hit_confirm.rpc_id(shooter_id, is_hs, killed)
 
 func _compute_kill_impulse(w: WeaponResource, hit_zone: int) -> float:
+	# Tame, grounded bullet-direction momentum (no excessive flinging/launch).
 	if w == null:
-		return 3.8
-	var base: float = 3.8
+		return 2.4
+	var base: float = 2.4
 	match w.category:
 		GameEnums.WeaponCategory.SNIPER:
-			base = 7.2 if w.id == "operator" else 5.8
+			base = 4.2 if w.id == "operator" else 3.4
 		GameEnums.WeaponCategory.SHOTGUN:
-			base = 6.2
-		GameEnums.WeaponCategory.HEAVY:
-			base = 5.0
-		GameEnums.WeaponCategory.RIFLE:
-			base = 4.6
-		GameEnums.WeaponCategory.SMG:
 			base = 3.6
-		GameEnums.WeaponCategory.SIDEARM:
-			base = 3.2
-		GameEnums.WeaponCategory.MELEE:
+		GameEnums.WeaponCategory.HEAVY:
+			base = 2.9
+		GameEnums.WeaponCategory.RIFLE:
 			base = 2.6
+		GameEnums.WeaponCategory.SMG:
+			base = 2.1
+		GameEnums.WeaponCategory.SIDEARM:
+			base = 1.8
+		GameEnums.WeaponCategory.MELEE:
+			base = 1.5
 	if hit_zone == GameEnums.HitZone.HEAD:
-		base *= 1.25
+		base *= 1.12
 	elif hit_zone == GameEnums.HitZone.LIMBS:
-		base *= 0.85
-	return base
+		base *= 0.80
+	return clampf(base, 0.0, 4.8)
+
+func _sanitize_death_vel(raw_vel: Vector3) -> Vector3:
+	var h: Vector2 = Vector2(raw_vel.x, raw_vel.z)
+	if h.length() > 5.0:
+		h = h.normalized() * 5.0
+	return Vector3(h.x, clampf(raw_vel.y, -4.0, 2.2), h.y)
 
 func _on_player_died(victim_id: int, attacker_id: int, weapon_id: String, hit_zone: int) -> void:
 	if not NetworkManager.is_server():
@@ -1312,8 +1344,8 @@ func _on_player_died(victim_id: int, attacker_id: int, weapon_id: String, hit_zo
 		return
 
 	var death_hit_dir: Vector3 = victim._last_hit_dir
-	var death_vel: Vector3 = victim.velocity
-	var death_impulse: float = victim._last_hit_impulse
+	var death_vel: Vector3 = _sanitize_death_vel(victim.velocity)
+	var death_impulse: float = clampf(victim._last_hit_impulse, 0.0, 4.8)
 	var is_hs_anim: bool = (hit_zone == GameEnums.HitZone.HEAD)
 	if death_impulse <= 0.0 and death_hit_dir.length_squared() < 0.0001:
 		var attacker_p: PlayerController = players.get(attacker_id, null) as PlayerController
@@ -1332,11 +1364,11 @@ func _on_player_died(victim_id: int, attacker_id: int, weapon_id: String, hit_zo
 			victim.inventory.has_objective = false
 			obj_mgr.drop_from_player(victim_id, victim.global_position)
 
-	# Drop primary weapon into world
+	# Drop primary weapon into world (tame pop so guns settle near the body)
 	if mode.has_rounds() and not victim.inventory.primary.is_empty():
 		var dropped: Dictionary = victim.inventory.primary.duplicate()
 		victim.inventory.primary = {}
-		_spawn_dropped_weapon(dropped, victim.global_position + Vector3.UP * 1.1, Vector3(randf_range(-1, 1), 2.5, randf_range(-1, 1)))
+		_spawn_dropped_weapon(dropped, victim.global_position + Vector3.UP * 1.05, Vector3(randf_range(-0.8, 0.8), 1.9, randf_range(-0.8, 0.8)))
 
 	# Stats & rewards
 	if stats.has(victim_id):
@@ -1353,8 +1385,8 @@ func _on_player_died(victim_id: int, attacker_id: int, weapon_id: String, hit_zo
 	assists_ledger.erase(victim_id)
 
 	var w: WeaponResource = WeaponRegistry.get_weapon(weapon_id)
-	var wname: String = w.display_name if w != null else weapon_id
-	var kname: String = NetworkManager.get_player_name(attacker_id)
+	var wname: String = "DETONATION" if weapon_id == "bomb" else (w.display_name if w != null else weapon_id)
+	var kname: String = "BOMB" if weapon_id == "bomb" else NetworkManager.get_player_name(attacker_id)
 	var vname: String = victim.player_name
 	var is_hs: bool = (hit_zone == GameEnums.HitZone.HEAD)
 
@@ -1363,8 +1395,7 @@ func _on_player_died(victim_id: int, attacker_id: int, weapon_id: String, hit_zo
 		if attacker_id == NetworkManager.get_local_peer_id() and attacker_id != victim_id:
 			var stk: int = int(_round_kill_streak.get(attacker_id, 0)) + 1
 			_round_kill_streak[attacker_id] = stk
-			hud.kill_indicator.trigger_kill(stk, is_hs, vname)
-			AudioManager.play_kill_streak(stk)
+			_trigger_local_kill_fx(stk, is_hs, vname)
 	if victim_id == NetworkManager.get_local_peer_id():
 		if _buy_open:
 			_close_buy_menu()
@@ -1389,13 +1420,19 @@ func _show_local_damage_report(received: Dictionary, dealt: Dictionary) -> void:
 		return
 	var lines: Array[String] = ["DAMAGE REPORT"]
 	lines.append("— Received —")
-	for aid_v: Variant in received.keys():
-		var e: Dictionary = received[aid_v]
-		lines.append("%s: %d (%d hits, %d HS)" % [NetworkManager.get_player_name(int(aid_v)), int(roundf(float(e["dmg"]))), int(e["hits"]), int(e["hs"])])
+	if received.is_empty():
+		lines.append("None")
+	else:
+		for aid_v: Variant in received.keys():
+			var e: Dictionary = received[aid_v]
+			lines.append("%s: %d (%d hits, %d HS)" % [NetworkManager.get_player_name(int(aid_v)), int(roundf(float(e["dmg"]))), int(e["hits"]), int(e["hs"])])
 	lines.append("— Dealt —")
-	for vid_v: Variant in dealt.keys():
-		var e: Dictionary = dealt[vid_v]
-		lines.append("%s: %d (%d hits, %d HS)" % [NetworkManager.get_player_name(int(vid_v)), int(roundf(float(e["dmg"]))), int(e["hits"]), int(e["hs"])])
+	if dealt.is_empty():
+		lines.append("None")
+	else:
+		for vid_v: Variant in dealt.keys():
+			var e: Dictionary = dealt[vid_v]
+			lines.append("%s: %d (%d hits, %d HS)" % [NetworkManager.get_player_name(int(vid_v)), int(roundf(float(e["dmg"]))), int(e["hits"]), int(e["hs"])])
 	_local_death_report = "\n".join(lines)
 	hud.set_damage_report(true, _local_death_report)
 
@@ -1730,10 +1767,9 @@ func _on_utility_detonated(kind: int, pos: Vector3, thrower_id: int) -> void:
 					if hud != null and thrower_id == NetworkManager.get_local_peer_id():
 						hud.crosshair.trigger_hitmarker(false)
 						if killed:
-							var t_stk: int = (int(_round_kill_streak.get(1, 0)) % 5) + 1
+							var t_stk: int = (int(_round_kill_streak.get(1, 0)) % KillIndicatorUI.MAX_TIER) + 1
 							_round_kill_streak[1] = t_stk
-							hud.kill_indicator.trigger_kill(t_stk, false, "TARGET")
-							AudioManager.play_kill_streak(t_stk)
+							_trigger_local_kill_fx(t_stk, false, "TARGET")
 				)
 			if not GameState.is_dedicated_server:
 				AudioManager.play_3d("molly_pop", pos, -1.0, 1.0, 48.0)
@@ -1893,11 +1929,37 @@ func _on_objective_disabled(disabler_id: int) -> void:
 
 func _on_objective_detonated() -> void:
 	var pos: Vector3 = obj_mgr.deployed_pos
+	_active_blast = true
+	_blast_pos = pos
+	_blast_elapsed = 0.0
+	_blast_killed_ids.clear()
 	_play_objective_explosion_fx(pos)
 	if hud != null:
 		hud.show_banner("BOMB DETONATED", 3.0, UITheme.ACCENT)
 	if NetworkManager.is_server() and NetworkManager.is_network_active():
 		_rpc_ready_peers(&"_rpc_obj_event", ["detonated", pos, "", 1.0, -1])
+
+func _step_objective_blast(delta: float) -> void:
+	_blast_elapsed += delta
+	var radius: float = ObjectiveExplosionFX.get_radius_at(_blast_elapsed)
+	for pid_v: Variant in players.keys():
+		var pid: int = int(pid_v)
+		if _blast_killed_ids.has(pid):
+			continue
+		var p: PlayerController = players[pid] as PlayerController
+		if p == null or not p.health_comp.is_alive:
+			continue
+		if p.global_position.distance_to(_blast_pos) <= radius:
+			_blast_killed_ids[pid] = true
+			var away: Vector3 = p.global_position - _blast_pos
+			away.y = 0.0
+			p._last_hit_dir = away.normalized() if away.length_squared() > 0.001 else Vector3.BACK
+			p._last_hit_impulse = 4.5
+			p.health_comp.apply_damage(999.0, -1, "bomb", GameEnums.HitZone.BODY)
+			if NetworkManager.is_network_active():
+				_rpc_ready_peers(&"_rpc_sync_health", [pid, p.health_comp.health, p.health_comp.armor, p.health_comp.armor_type, p.health_comp.is_alive])
+	if _blast_elapsed >= ObjectiveExplosionFX.EXPAND_DURATION:
+		_active_blast = false
 
 func _play_objective_explosion_fx(pos: Vector3) -> void:
 	if GameState.is_dedicated_server:
@@ -1907,10 +1969,8 @@ func _play_objective_explosion_fx(pos: Vector3) -> void:
 	var lp: PlayerController = _get_local_player()
 	var dist: float = lp.global_position.distance_to(pos) if lp != null else 10.0
 	var intensity: float = clampf(1.0 - (dist / 42.0), 0.25, 1.0)
-	if hud != null:
-		hud.trigger_blast_flash(intensity)
 	if lp != null and lp.health_comp.is_alive:
-		lp._cam_recoil_punch += Vector2(randf_range(-3.0, 4.5), randf_range(-2.5, 2.5)) * intensity
+		lp.trigger_blast_shake(intensity)
 
 func _on_objective_beep(pos: Vector3, urgency: float) -> void:
 	if not GameState.is_dedicated_server:
@@ -2168,7 +2228,14 @@ func _start_death_cam(victim: PlayerController, attacker_id: int, hit_dir: Vecto
 	else:
 		_death_cam_duration = 2.15
 
-	# Place the camera opposite the killer / behind the player so you watch your body fall with momentum
+	# Capture eye position & view forward for a seamless, tame pullback instead of an abrupt cut
+	_death_cam_start_pos = victim.camera.global_position if victim.camera != null else victim.get_eye_position()
+	_death_cam_start_fov = victim.camera.fov if victim.camera != null else SettingsManager.LOCKED_HORIZONTAL_FOV
+	var fwd_start: Vector3 = -victim.get_aim_basis().z.normalized()
+	_death_cam_start_look = _death_cam_start_pos + fwd_start * 3.0
+	_death_cam_tilt_sign = 1.0 if (hit_dir.dot(victim.get_aim_basis().x) >= 0.0) else -1.0
+
+	# Place the camera opposite the killer / behind the player with a calm 3/4 framing
 	var back_dir: Vector3 = Vector3.ZERO
 	if attacker_id >= 0 and attacker_id != victim.peer_id and players.has(attacker_id):
 		var att: PlayerController = players[attacker_id] as PlayerController
@@ -2183,32 +2250,37 @@ func _start_death_cam(victim: PlayerController, attacker_id: int, hit_dir: Vecto
 			back_dir = hd.normalized()
 		else:
 			back_dir = Basis(Vector3.UP, victim.aim_yaw) * Vector3(0.0, 0.0, 1.0)
-	# Slight 3/4 side offset so the falling silhouette reads dramatically
 	var side_dir: Vector3 = Vector3(-back_dir.z, 0.0, back_dir.x)
-	_death_cam_back_dir = (back_dir + side_dir * 0.35).normalized()
+	_death_cam_back_dir = (back_dir + side_dir * 0.28).normalized()
 
 func _stop_death_cam() -> void:
 	_death_cam_active = false
 	_death_cam_timer = 0.0
 	_death_cam_victim_id = -1
+	if _spectate_camera != null:
+		_spectate_camera.rotation.z = 0.0
+		_spectate_camera.fov = SettingsManager.LOCKED_HORIZONTAL_FOV
 
 func _update_death_cam(dt: float, lp: PlayerController) -> void:
 	if not _death_cam_active or _spectate_camera == null or lp == null:
 		return
-	_death_cam_timer += dt
+	_death_cam_timer += clampf(dt, 0.001, 0.05)
 	var t: float = clampf(_death_cam_timer / maxf(0.25, _death_cam_duration), 0.0, 1.0)
-	# Smooth ease-out pan down from elevated 3rd-person view down toward the fallen body
-	var ease_t: float = 1.0 - pow(1.0 - t, 2.2)
+	# Smooth cubic ease-out pullback from eye height down to a grounded 3/4 view
+	var ease_pos: float = 1.0 - pow(1.0 - t, 3.0)
+	var ease_look: float = 1.0 - pow(1.0 - t, 2.4)
 
 	var focus_pos: Vector3 = lp.visual.get_corpse_focus_world_pos() if lp.visual != null else (lp.global_position + Vector3(0.0, 0.45, 0.0))
-	var cam_height: float = lerpf(2.35, 0.72, ease_t)
-	var cam_dist: float = lerpf(3.4, 2.55, ease_t)
-	var desired_pos: Vector3 = focus_pos + _death_cam_back_dir * cam_dist + Vector3(0.0, cam_height, 0.0)
+	var cam_height: float = lerpf(1.42, 0.90, ease_pos)
+	var cam_dist: float = lerpf(2.85, 2.42, ease_pos)
+	var orbit_pos: Vector3 = focus_pos + _death_cam_back_dir * cam_dist + Vector3(0.0, cam_height, 0.0)
+	var desired_pos: Vector3 = _death_cam_start_pos.lerp(orbit_pos, ease_pos)
 
 	# Keep camera from clipping behind walls or ceilings
 	if get_world_3d() != null:
 		var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(focus_pos + Vector3(0.0, 0.3, 0.0), desired_pos, GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER)
+		var ray_origin: Vector3 = focus_pos + Vector3(0.0, 0.35, 0.0)
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(ray_origin, desired_pos, GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER)
 		var hit: Dictionary = space.intersect_ray(q)
 		if not hit.is_empty():
 			var hit_p: Vector3 = hit["position"] as Vector3
@@ -2217,11 +2289,17 @@ func _update_death_cam(dt: float, lp: PlayerController) -> void:
 
 	_spectate_camera.current = true
 	_spectate_camera.global_position = desired_pos
-	var look_target: Vector3 = focus_pos + Vector3(0.0, lerpf(0.25, -0.05, ease_t), 0.0)
+	_spectate_camera.fov = lerpf(_death_cam_start_fov, SettingsManager.LOCKED_HORIZONTAL_FOV, ease_pos)
+	var body_target: Vector3 = focus_pos + Vector3(0.0, lerpf(0.22, 0.02, ease_pos), 0.0)
+	var look_target: Vector3 = _death_cam_start_look.lerp(body_target, ease_look)
 	if desired_pos.distance_squared_to(look_target) > 0.001:
 		_spectate_camera.look_at(look_target, Vector3.UP)
+	# Subtle, tame initial tilt (peaks ~3.2° then levels back gently — zero dizzy spin)
+	var tilt_env: float = sin(minf(t * 2.2, 1.0) * PI * 0.5) * pow(1.0 - t, 1.45)
+	_spectate_camera.rotation.z = deg_to_rad(3.2 * _death_cam_tilt_sign * tilt_env)
 
 	if _death_cam_timer >= _death_cam_duration and mode.has_rounds():
+		_spectate_camera.rotation.z = 0.0
 		_death_cam_active = false
 
 func _set_spectated_target(sp: PlayerController) -> void:
@@ -2703,24 +2781,30 @@ func _rpc_hit_confirm(is_hs: bool, killed: bool) -> void:
 	if hud != null:
 		hud.crosshair.trigger_hitmarker(is_hs)
 		if not killed:
-			AudioManager.play_2d("hit_head" if is_hs else "hit_body", -4.0)
+			var h_pitch: float = randf_range(0.99, 1.02) if is_hs else randf_range(0.97, 1.03)
+			AudioManager.play_2d("hit_head" if is_hs else "hit_body", -4.0, h_pitch)
 
 @rpc("authority", "reliable")
 func _rpc_kill_event(aid: int, vid: int, kname: String, wname: String, vname: String, is_hs: bool, new_stats: Dictionary, received: Dictionary, dealt: Dictionary, death_hit_dir: Vector3 = Vector3.ZERO, death_vel: Vector3 = Vector3.ZERO, death_impulse: float = 0.0) -> void:
 	stats = new_stats.duplicate(true)
+	var tame_vel: Vector3 = _sanitize_death_vel(death_vel)
+	var tame_imp: float = clampf(death_impulse, 0.0, 4.8)
 	if players.has(vid):
 		var vp: PlayerController = players[vid] as PlayerController
 		if vp != null:
-			vp.trigger_death_animation(death_hit_dir, death_vel, death_impulse, is_hs)
+			vp.trigger_death_animation(death_hit_dir, tame_vel, tame_imp, is_hs)
 			if vid == NetworkManager.get_local_peer_id():
+				if _buy_open:
+					_close_buy_menu()
+				if _smoke_tablet_open:
+					_close_smoke_tablet()
 				_start_death_cam(vp, aid, death_hit_dir)
 	if hud != null:
 		hud.push_kill_feed(kname, wname, vname, is_hs)
 		if aid == NetworkManager.get_local_peer_id() and aid != vid:
 			var stk: int = int(_round_kill_streak.get(aid, 0)) + 1
 			_round_kill_streak[aid] = stk
-			hud.kill_indicator.trigger_kill(stk, is_hs, vname)
-			AudioManager.play_kill_streak(stk)
+			_trigger_local_kill_fx(stk, is_hs, vname)
 	if vid == NetworkManager.get_local_peer_id():
 		_show_local_damage_report(received, dealt)
 
@@ -2790,19 +2874,22 @@ func _spawn_or_replace_ping(pid: int, p_team: int, pos: Vector3) -> void:
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		var beam: MeshInstance3D = MeshInstance3D.new()
 		var cyl: CylinderMesh = CylinderMesh.new()
-		cyl.top_radius = 0.04
-		cyl.bottom_radius = 0.04
-		cyl.height = 4.2
+		cyl.top_radius = 0.018
+		cyl.bottom_radius = 0.032
+		cyl.height = 3.2
+		cyl.radial_segments = 10
 		beam.mesh = cyl
-		beam.position = Vector3(0.0, 2.1, 0.0)
+		beam.position = Vector3(0.0, 1.6, 0.0)
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		beam.material_override = mat
 		marker.add_child(beam)
 		var head: MeshInstance3D = MeshInstance3D.new()
 		var oct: BoxMesh = BoxMesh.new()
-		oct.size = Vector3(0.38, 0.38, 0.38)
+		oct.size = Vector3(0.28, 0.28, 0.28)
 		head.mesh = oct
-		head.position = Vector3(0.0, 4.4, 0.0)
+		head.position = Vector3(0.0, 3.45, 0.0)
 		head.rotation_degrees = Vector3(45.0, 45.0, 0.0)
+		head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		head.material_override = mat
 		marker.add_child(head)
 		_entities_root.add_child(marker)
@@ -3046,6 +3133,10 @@ func _rpc_match_restart() -> void:
 	_buy_open = false
 	_settings_open = false
 	_scoreboard_open = false
+	_round_kill_streak.clear()
+	_dm_respawn_timers.clear()
+	assists_ledger.clear()
+	_stop_death_cam()
 	_local_death_report = ""
 	if hud != null:
 		hud.purchase_menu.close_menu()

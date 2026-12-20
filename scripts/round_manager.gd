@@ -46,7 +46,8 @@ func start_next_round() -> void:
 func notify_objective_deployed() -> void:
 	if phase == GameEnums.RoundPhase.ACTIVE:
 		phase = GameEnums.RoundPhase.OBJECTIVE_PLANTED
-		phase_timer = GameState.objective_countdown
+		# Slight buffer so ObjectiveManager always triggers detonation before this safeguard expires
+		phase_timer = GameState.objective_countdown + 0.5
 		phase_changed.emit(phase, phase_timer, round_number)
 
 func resolve_round_outcome(att_alive: int, def_alive: int, obj_state: int) -> void:

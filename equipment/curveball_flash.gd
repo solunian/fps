@@ -19,14 +19,18 @@ var _turn_rate: float = 4.6 # rad/s curve rate around corners
 var _cur_angle: float = 0.0
 var _done: bool = false
 var _orb: MeshInstance3D = null
+var _halo: MeshInstance3D = null
 var _trail_timer: float = 0.0
 
 static var _orb_mesh: SphereMesh = null
-static var _trail_mesh: SphereMesh = null
+static var _quad_mesh: QuadMesh = null
 static var _burst_mesh: SphereMesh = null
 static var _orb_mat: StandardMaterial3D = null
-static var _trail_mat: StandardMaterial3D = null
-static var _burst_mat: StandardMaterial3D = null
+static var _halo_shader: Shader = null
+static var _ring_burst_shader: Shader = null
+static var _halo_mat: ShaderMaterial = null
+static var _trail_base_mat: ShaderMaterial = null
+static var _burst_base_mat: ShaderMaterial = null
 
 static func prewarm() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -37,37 +41,101 @@ static func get_warmup_materials() -> Array[Material]:
 	if DisplayServer.get_name() == "headless":
 		return []
 	_ensure_shared()
-	return [_orb_mat, _trail_mat, _burst_mat]
+	return [_orb_mat, _halo_mat, _trail_base_mat, _burst_base_mat]
 
 static func _ensure_shared() -> void:
 	if _orb_mesh != null:
 		return
 	_orb_mesh = SphereMesh.new()
-	_orb_mesh.radius = 0.14
-	_orb_mesh.height = 0.28
-	_orb_mesh.radial_segments = 10
-	_orb_mesh.rings = 6
-	_trail_mesh = SphereMesh.new()
-	_trail_mesh.radius = 0.08
-	_trail_mesh.height = 0.16
-	_trail_mesh.radial_segments = 6
-	_trail_mesh.rings = 4
+	_orb_mesh.radius = 0.10
+	_orb_mesh.height = 0.20
+	_orb_mesh.radial_segments = 12
+	_orb_mesh.rings = 8
+	_quad_mesh = QuadMesh.new()
+	_quad_mesh.size = Vector2(1.0, 1.0)
 	_burst_mesh = SphereMesh.new()
-	_burst_mesh.radius = 0.35
-	_burst_mesh.height = 0.70
-	_burst_mesh.radial_segments = 12
-	_burst_mesh.rings = 8
+	_burst_mesh.radius = 0.30
+	_burst_mesh.height = 0.60
+	_burst_mesh.radial_segments = 16
+	_burst_mesh.rings = 10
+
 	_orb_mat = StandardMaterial3D.new()
 	_orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_orb_mat.albedo_color = Color(1.0, 0.78, 0.24)
-	_trail_mat = StandardMaterial3D.new()
-	_trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_trail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_trail_mat.albedo_color = Color(1.0, 0.56, 0.14, 0.85)
-	_burst_mat = StandardMaterial3D.new()
-	_burst_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_burst_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_burst_mat.albedo_color = Color(1.0, 0.96, 0.72, 0.95)
+	_orb_mat.albedo_color = Color(1.0, 0.94, 0.72)
+
+	_halo_shader = Shader.new()
+	_halo_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+uniform vec4 core_color : source_color = vec4(1.0, 0.94, 0.68, 1.0);
+uniform vec4 outer_color : source_color = vec4(1.0, 0.48, 0.10, 0.85);
+uniform float alpha_val = 1.0;
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		INV_VIEW_MATRIX[0],
+		INV_VIEW_MATRIX[1],
+		INV_VIEW_MATRIX[2],
+		MODEL_MATRIX[3]
+	);
+	MODELVIEW_MATRIX = MODELVIEW_MATRIX * mat4(
+		vec4(length(MODEL_MATRIX[0].xyz), 0.0, 0.0, 0.0),
+		vec4(0.0, length(MODEL_MATRIX[1].xyz), 0.0, 0.0),
+		vec4(0.0, 0.0, length(MODEL_MATRIX[2].xyz), 0.0),
+		vec4(0.0, 0.0, 0.0, 1.0)
+	);
+}
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float d = length(p);
+	float core = pow(clamp(1.0 - d * 1.45, 0.0, 1.0), 2.4);
+	float glow = pow(clamp(1.0 - d, 0.0, 1.0), 2.0);
+	float flare = max(exp(-abs(p.x) * 14.0) * exp(-abs(p.y) * 2.8), exp(-abs(p.y) * 14.0) * exp(-abs(p.x) * 2.8)) * 0.42;
+	float mask = clamp(glow * 0.88 + flare, 0.0, 1.0);
+	vec3 col = mix(outer_color.rgb, core_color.rgb, clamp(core + flare * 0.5, 0.0, 1.0));
+	ALBEDO = col * 1.3;
+	ALPHA = clamp(mask * outer_color.a * alpha_val, 0.0, 1.0);
+}
+"""
+	_ring_burst_shader = Shader.new()
+	_ring_burst_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+uniform float alpha_val = 1.0;
+uniform vec4 ring_color : source_color = vec4(1.0, 0.90, 0.58, 1.0);
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		INV_VIEW_MATRIX[0],
+		INV_VIEW_MATRIX[1],
+		INV_VIEW_MATRIX[2],
+		MODEL_MATRIX[3]
+	);
+	MODELVIEW_MATRIX = MODELVIEW_MATRIX * mat4(
+		vec4(length(MODEL_MATRIX[0].xyz), 0.0, 0.0, 0.0),
+		vec4(0.0, length(MODEL_MATRIX[1].xyz), 0.0, 0.0),
+		vec4(0.0, 0.0, length(MODEL_MATRIX[2].xyz), 0.0),
+		vec4(0.0, 0.0, 0.0, 1.0)
+	);
+}
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float d = length(p);
+	float ring = smoothstep(0.62, 0.78, d) * (1.0 - smoothstep(0.84, 0.98, d));
+	float flash = pow(clamp(1.0 - d * 1.3, 0.0, 1.0), 3.0) * 0.65;
+	vec3 col = mix(vec3(1.0, 0.62, 0.20), ring_color.rgb, clamp(ring + flash, 0.0, 1.0));
+	ALBEDO = col * 1.45;
+	ALPHA = clamp((ring * 0.95 + flash) * alpha_val, 0.0, 1.0);
+}
+"""
+	_halo_mat = ShaderMaterial.new()
+	_halo_mat.shader = _halo_shader
+	_halo_mat.set_shader_parameter("alpha_val", 0.92)
+	_trail_base_mat = ShaderMaterial.new()
+	_trail_base_mat.shader = _halo_shader
+	_trail_base_mat.set_shader_parameter("outer_color", Color(1.0, 0.44, 0.08, 0.78))
+	_trail_base_mat.set_shader_parameter("alpha_val", 0.80)
+	_burst_base_mat = ShaderMaterial.new()
+	_burst_base_mat.shader = _ring_burst_shader
+	_burst_base_mat.set_shader_parameter("alpha_val", 1.0)
 
 func setup(p_thrower_id: int, origin: Vector3, dir: Vector3, p_curve_dir: float) -> void:
 	thrower_id = p_thrower_id
@@ -86,6 +154,13 @@ func setup(p_thrower_id: int, origin: Vector3, dir: Vector3, p_curve_dir: float)
 		_orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_orb.material_override = _orb_mat
 		add_child(_orb)
+
+		_halo = MeshInstance3D.new()
+		_halo.mesh = _quad_mesh
+		_halo.scale = Vector3.ONE * 0.62
+		_halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_halo.material_override = _halo_mat
+		add_child(_halo)
 
 func _physics_process(delta: float) -> void:
 	if _done:
@@ -120,7 +195,7 @@ func _physics_process(delta: float) -> void:
 	if DisplayServer.get_name() != "headless":
 		_trail_timer -= delta
 		if _trail_timer <= 0.0:
-			_trail_timer = 0.032
+			_trail_timer = 0.022
 			_spawn_trail_dot(global_position)
 
 	if _elapsed >= _total_time:
@@ -132,15 +207,22 @@ func _spawn_trail_dot(pos: Vector3) -> void:
 		return
 	_ensure_shared()
 	var dot: MeshInstance3D = MeshInstance3D.new()
-	dot.mesh = _trail_mesh
+	dot.mesh = _quad_mesh
+	dot.scale = Vector3.ONE * 0.42
 	dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	dot.material_override = _trail_mat
-	dot.transparency = 0.0
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = _halo_shader
+	mat.set_shader_parameter("core_color", Color(1.0, 0.90, 0.56, 1.0))
+	mat.set_shader_parameter("outer_color", Color(1.0, 0.44, 0.08, 0.80))
+	mat.set_shader_parameter("alpha_val", 0.82)
+	dot.material_override = mat
 	p.add_child(dot)
 	dot.global_position = pos
 	var tw: Tween = dot.create_tween()
-	tw.tween_property(dot, "scale", Vector3.ONE * 0.1, 0.22)
-	tw.parallel().tween_property(dot, "transparency", 1.0, 0.22)
+	tw.tween_property(dot, "scale", Vector3.ONE * 0.06, 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_method(func(v: float) -> void:
+		mat.set_shader_parameter("alpha_val", v)
+	, 0.82, 0.0, 0.24)
 	tw.tween_callback(dot.queue_free)
 
 func _trigger() -> void:
@@ -157,14 +239,36 @@ func _spawn_pop_burst() -> void:
 	if p == null:
 		return
 	_ensure_shared()
-	var burst: MeshInstance3D = MeshInstance3D.new()
-	burst.mesh = _burst_mesh
-	burst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	burst.material_override = _burst_mat
-	burst.transparency = 0.0
-	p.add_child(burst)
-	burst.global_position = global_position
-	var tw: Tween = burst.create_tween()
-	tw.tween_property(burst, "scale", Vector3.ONE * 8.5, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(burst, "transparency", 1.0, 0.24)
-	tw.tween_callback(burst.queue_free)
+	var ring: MeshInstance3D = MeshInstance3D.new()
+	ring.mesh = _quad_mesh
+	ring.scale = Vector3.ONE * 0.55
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var rmat: ShaderMaterial = ShaderMaterial.new()
+	rmat.shader = _ring_burst_shader
+	rmat.set_shader_parameter("alpha_val", 1.0)
+	ring.material_override = rmat
+	p.add_child(ring)
+	ring.global_position = global_position
+	var tw: Tween = ring.create_tween()
+	tw.tween_property(ring, "scale", Vector3.ONE * 4.8, 0.22).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_method(func(v: float) -> void:
+		rmat.set_shader_parameter("alpha_val", v)
+	, 1.0, 0.0, 0.26)
+	tw.tween_callback(ring.queue_free)
+
+	var core: MeshInstance3D = MeshInstance3D.new()
+	core.mesh = _burst_mesh
+	core.scale = Vector3.ONE * 0.50
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cmat: StandardMaterial3D = StandardMaterial3D.new()
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	cmat.albedo_color = Color(1.0, 0.94, 0.72, 0.92)
+	core.material_override = cmat
+	p.add_child(core)
+	core.global_position = global_position
+	var tw2: Tween = core.create_tween()
+	tw2.tween_property(core, "scale", Vector3.ONE * 3.8, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw2.parallel().tween_property(cmat, "albedo_color:a", 0.0, 0.19)
+	tw2.tween_callback(core.queue_free)

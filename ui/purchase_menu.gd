@@ -8,23 +8,23 @@ signal refund_requested
 signal close_requested
 signal team_buy_ping(weapon_name: String)
 
-# Valorant tactical palette constants (translucent glass so 3D world reads behind)
-const COL_BACKDROP: Color = Color(0.032, 0.050, 0.075, 0.52)
-const COL_PANEL: Color = Color(0.052, 0.078, 0.114, 0.58)
-const COL_CARD: Color = Color(0.082, 0.118, 0.164, 0.62)
-const COL_CARD_HOVER: Color = Color(0.130, 0.186, 0.252, 0.78)
-const COL_CARD_OWNED: Color = Color(0.058, 0.172, 0.172, 0.72)
-const COL_CARD_DIM: Color = Color(0.048, 0.068, 0.096, 0.44)
-const COL_BORDER: Color = Color(0.28, 0.37, 0.46, 0.56)
-const COL_BORDER_SOFT: Color = Color(0.22, 0.30, 0.39, 0.40)
-const COL_TEAL: Color = Color(0.14, 0.91, 0.74)
+# Cohesive slate-navy translucent glass palette (keeps 3D world visible behind!)
+const COL_BACKDROP: Color = Color(0.032, 0.048, 0.072, 0.50)
+const COL_PANEL: Color = Color(0.056, 0.082, 0.118, 0.62)
+const COL_CARD: Color = Color(0.084, 0.120, 0.168, 0.68)
+const COL_CARD_HOVER: Color = Color(0.145, 0.206, 0.278, 0.84)
+const COL_CARD_OWNED: Color = Color(0.068, 0.220, 0.205, 0.74)
+const COL_CARD_DIM: Color = Color(0.050, 0.072, 0.102, 0.44)
+const COL_BORDER: Color = Color(0.32, 0.42, 0.54, 0.48)
+const COL_BORDER_SOFT: Color = Color(0.28, 0.37, 0.48, 0.34)
+const COL_TEAL: Color = Color(0.18, 0.88, 0.72)
 const COL_RED: Color = Color(1.0, 0.275, 0.333)
 const COL_IVORY: Color = Color(0.925, 0.910, 0.882)
-const COL_MUTED: Color = Color(0.56, 0.64, 0.72)
-const COL_AMBER: Color = Color(1.0, 0.78, 0.26)
-const COL_CREDS: Color = Color(0.32, 0.93, 0.72)
+const COL_MUTED: Color = Color(0.58, 0.66, 0.74)
+const COL_AMBER: Color = Color(1.0, 0.76, 0.24)
+const COL_CREDS: Color = Color(0.28, 0.92, 0.72)
 
-# Atmospheric subtle tactical grid backdrop
+# Clean translucent tactical backdrop with hairline framing accents
 class BuyBackdrop extends Control:
 	func _ready() -> void:
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -34,11 +34,22 @@ class BuyBackdrop extends Control:
 	func _draw() -> void:
 		if size.x <= 1.0 or size.y <= 1.0:
 			return
-		# Clean, quiet translucent backdrop matching Valorant buy menu reference
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.08, 0.068, 0.060, 0.62), true)
+		# Main translucent slate-navy wash using COL_BACKDROP
+		draw_rect(Rect2(Vector2.ZERO, size), COL_BACKDROP, true)
+		# Subtle top & bottom framing bands for header/footer legibility
+		draw_rect(Rect2(0.0, 0.0, size.x, 54.0), Color(0.025, 0.038, 0.058, 0.42), true)
+		draw_rect(Rect2(0.0, size.y - 32.0, size.x, 32.0), Color(0.025, 0.038, 0.058, 0.34), true)
+		# Razor top coral accent hairline + subtle bottom rule under header
+		draw_rect(Rect2(0.0, 0.0, size.x, 2.0), Color(COL_RED.r, COL_RED.g, COL_RED.b, 0.85), true)
+		draw_line(Vector2(20.0, 53.0), Vector2(size.x - 20.0, 53.0), Color(0.75, 0.84, 0.94, 0.14), 1.0)
+		# Subtle side accent corner ticks
+		var tick: Color = Color(COL_TEAL.r, COL_TEAL.g, COL_TEAL.b, 0.36)
+		draw_line(Vector2(10.0, 62.0), Vector2(10.0, 82.0), tick, 1.5)
+		draw_line(Vector2(size.x - 10.0, 62.0), Vector2(size.x - 10.0, 82.0), tick, 1.5)
 
 # Header labels
 var _phase_badge_lbl: Label
+var _timer_pill: PanelContainer
 var _timer_lbl: Label
 var _credits_lbl: Label
 var _min_next_lbl: Label
@@ -108,12 +119,12 @@ func _sync_full_rect() -> void:
 	if _margin != null:
 		_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-func _style_box(bg: Color, border_col: Color, top_w: int = 1, side_w: int = 1, pad_h: int = 10, pad_v: int = 6, radius: int = 2, left_w: int = -1) -> StyleBoxFlat:
+func _style_box(bg: Color, border_col: Color, top_w: int = 1, side_w: int = 1, pad_h: int = 10, pad_v: int = 6, radius: int = 2, left_w: int = -1, bottom_w: int = -1) -> StyleBoxFlat:
 	var s: StyleBoxFlat = StyleBoxFlat.new()
 	s.bg_color = bg
 	s.border_color = border_col
 	s.border_width_top = top_w
-	s.border_width_bottom = side_w
+	s.border_width_bottom = bottom_w if bottom_w >= 0 else side_w
 	s.border_width_left = left_w if left_w >= 0 else side_w
 	s.border_width_right = side_w
 	s.set_corner_radius_all(radius)
@@ -125,9 +136,13 @@ func _style_box(bg: Color, border_col: Color, top_w: int = 1, side_w: int = 1, p
 
 func _make_col_header(title: String) -> Control:
 	var bar: PanelContainer = PanelContainer.new()
-	bar.custom_minimum_size = Vector2(0, 20)
-	bar.add_theme_stylebox_override("panel", _style_box(Color(0.24, 0.36, 0.30, 0.78), Color(0, 0, 0, 0), 0, 0, 6, 2, 0))
-	var lbl: Label = UITheme.make_label(title.to_upper(), 10, Color(0.95, 0.96, 0.94, 0.96), HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_BOLD, 2)
+	bar.custom_minimum_size = Vector2(0, 21)
+	bar.add_theme_stylebox_override("panel", _style_box(
+		Color(0.088, 0.126, 0.178, 0.72),
+		Color(COL_TEAL.r, COL_TEAL.g, COL_TEAL.b, 0.42),
+		0, 0, 8, 2, 0, 0, 1
+	))
+	var lbl: Label = UITheme.make_label(title.to_upper(), 10, Color(0.88, 0.93, 0.96, 0.95), HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_BOLD, 2)
 	bar.add_child(lbl)
 	return bar
 
@@ -144,12 +159,12 @@ func _build_ui() -> void:
 	add_child(_margin)
 
 	var root: VBoxContainer = VBoxContainer.new()
-	root.add_theme_constant_override("separation", 7)
+	root.add_theme_constant_override("separation", 8)
 	_margin.add_child(root)
 
-	# ===================== TOP HEADER BAR (MINIMAL) =====================
+	# ===================== TOP HEADER BAR =====================
 	var header: HBoxContainer = HBoxContainer.new()
-	header.custom_minimum_size = Vector2(0, 38)
+	header.custom_minimum_size = Vector2(0, 42)
 	header.add_theme_constant_override("separation", 12)
 	root.add_child(header)
 
@@ -157,18 +172,33 @@ func _build_ui() -> void:
 	h_left.add_theme_constant_override("separation", 10)
 	h_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(h_left)
-	_phase_badge_lbl = UITheme.make_label("BUY PHASE", 13, Color(0.94, 0.94, 0.90, 0.85), HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_BOLD, 2)
+
+	var phase_dot: ColorRect = ColorRect.new()
+	phase_dot.custom_minimum_size = Vector2(4, 18)
+	phase_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	phase_dot.color = COL_RED
+	h_left.add_child(phase_dot)
+
+	_phase_badge_lbl = UITheme.make_label("BUY PHASE", 13, COL_IVORY, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_BOLD, 2)
 	_phase_badge_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h_left.add_child(_phase_badge_lbl)
-	_timer_lbl = UITheme.make_label("0:25", 20, COL_AMBER, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.DISPLAY_SEMI, 1)
-	_timer_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h_left.add_child(_timer_lbl)
+
+	_timer_pill = PanelContainer.new()
+	_timer_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_timer_pill.add_theme_stylebox_override("panel", _style_box(
+		Color(0.08, 0.12, 0.17, 0.72),
+		Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.50),
+		1, 1, 10, 2, 3
+	))
+	_timer_lbl = UITheme.make_label("0:25", 19, COL_AMBER, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.DISPLAY_SEMI, 1)
+	_timer_pill.add_child(_timer_lbl)
+	h_left.add_child(_timer_pill)
 
 	var h_mid: HBoxContainer = HBoxContainer.new()
 	h_mid.alignment = BoxContainer.ALIGNMENT_CENTER
 	h_mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h_mid.add_theme_constant_override("separation", 14)
-	_credits_lbl = UITheme.make_label("¤ 800", 26, Color(0.98, 0.96, 0.90), HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.DISPLAY, 1)
+	_credits_lbl = UITheme.make_label("¤ 800", 28, COL_CREDS, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.DISPLAY, 1)
 	_min_next_lbl = UITheme.make_label("MIN NEXT ROUND  ¤ 2,700", 10, COL_MUTED, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_SEMI, 1)
 	_min_next_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h_mid.add_child(_credits_lbl)
@@ -181,8 +211,8 @@ func _build_ui() -> void:
 	h_right.add_theme_constant_override("separation", 8)
 	header.add_child(h_right)
 
-	_refund_btn = _make_tactical_button("UNDO", false, 30)
-	_refund_btn.custom_minimum_size = Vector2(104, 30)
+	_refund_btn = _make_tactical_button("UNDO LAST", false, 30)
+	_refund_btn.custom_minimum_size = Vector2(118, 30)
 	_refund_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_refund_btn.pressed.connect(func() -> void: refund_requested.emit())
 	h_right.add_child(_refund_btn)
@@ -193,12 +223,12 @@ func _build_ui() -> void:
 	close_btn.custom_minimum_size = Vector2(34, 30)
 	close_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	close_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	UITheme.apply_font(close_btn, UITheme.FontRole.UI_BOLD, 22, 0)
-	close_btn.add_theme_color_override("font_color", Color(0.96, 0.96, 0.94, 0.92))
+	UITheme.apply_font(close_btn, UITheme.FontRole.UI_BOLD, 20, 0)
+	close_btn.add_theme_color_override("font_color", COL_IVORY)
 	close_btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	close_btn.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
-	close_btn.add_theme_stylebox_override("hover", _style_box(Color(1.0, 1.0, 1.0, 0.12), Color(0, 0, 0, 0), 0, 0, 4, 2, 2))
-	close_btn.add_theme_stylebox_override("pressed", _style_box(Color(1.0, 1.0, 1.0, 0.20), Color(0, 0, 0, 0), 0, 0, 4, 2, 2))
+	close_btn.add_theme_stylebox_override("normal", _style_box(Color(0.08, 0.12, 0.17, 0.55), COL_BORDER_SOFT, 1, 1, 4, 2, 3))
+	close_btn.add_theme_stylebox_override("hover", _style_box(Color(0.92, 0.24, 0.30, 0.85), COL_RED, 1, 1, 4, 2, 3))
+	close_btn.add_theme_stylebox_override("pressed", _style_box(Color(0.72, 0.18, 0.24, 0.95), COL_RED, 1, 1, 4, 2, 3))
 	close_btn.pressed.connect(func() -> void: close_requested.emit())
 	h_right.add_child(close_btn)
 
@@ -206,18 +236,18 @@ func _build_ui() -> void:
 	var body: HBoxContainer = HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 12)
+	body.add_theme_constant_override("separation", 10)
 	root.add_child(body)
 
 	# ---------- LEFT: COMPACT TEAM ECONOMY SIDEBAR ----------
 	var team_panel: PanelContainer = PanelContainer.new()
-	team_panel.custom_minimum_size = Vector2(158, 0)
+	team_panel.custom_minimum_size = Vector2(154, 0)
 	team_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	team_panel.add_theme_stylebox_override("panel", _style_box(Color(0.06, 0.055, 0.05, 0.42), Color(0.9, 0.9, 0.85, 0.10), 1, 1, 8, 8, 0))
+	team_panel.add_theme_stylebox_override("panel", _style_box(COL_PANEL, COL_BORDER_SOFT, 1, 1, 8, 8, 3))
 	body.add_child(team_panel)
 
 	var team_vb: VBoxContainer = VBoxContainer.new()
-	team_vb.add_theme_constant_override("separation", 6)
+	team_vb.add_theme_constant_override("separation", 7)
 	team_panel.add_child(team_vb)
 
 	team_vb.add_child(_make_col_header("TEAM"))
@@ -232,11 +262,11 @@ func _build_ui() -> void:
 	_teammates_box.add_theme_constant_override("separation", 6)
 	team_scroll.add_child(_teammates_box)
 
-	# ---------- CENTER: 5-COLUMN WEAPONS/SHIELDS + BOTTOM UTILITY ----------
+	# ---------- CENTER: 5-COLUMN WEAPONS/SHIELDS + BOTTOM ABILITIES ----------
 	var center_col: VBoxContainer = VBoxContainer.new()
 	center_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	center_col.add_theme_constant_override("separation", 7)
+	center_col.add_theme_constant_override("separation", 8)
 	body.add_child(center_col)
 
 	var grid_row: HBoxContainer = HBoxContainer.new()
@@ -259,7 +289,7 @@ func _build_ui() -> void:
 	for wid: String in ["stinger", "spectre"]:
 		_add_weapon_card(col_cqc, wid)
 	var gap_cqc: Control = Control.new()
-	gap_cqc.custom_minimum_size = Vector2(0, 2)
+	gap_cqc.custom_minimum_size = Vector2(0, 3)
 	col_cqc.add_child(gap_cqc)
 	col_cqc.add_child(_make_col_header("SHOTGUNS"))
 	for wid: String in ["bucky", "judge"]:
@@ -279,23 +309,23 @@ func _build_ui() -> void:
 	for wid: String in ["marshal", "outlaw", "operator"]:
 		_add_weapon_card(col_hvy, wid)
 	var gap_hvy: Control = Control.new()
-	gap_hvy.custom_minimum_size = Vector2(0, 2)
+	gap_hvy.custom_minimum_size = Vector2(0, 3)
 	col_hvy.add_child(gap_hvy)
 	col_hvy.add_child(_make_col_header("MACHINE GUNS"))
 	for wid: String in ["ares", "odin"]:
 		_add_weapon_card(col_hvy, wid)
 
 	# Col 5: SHIELDS (2 tall cards)
-	var col_shd: VBoxContainer = _make_armory_column(0.86)
+	var col_shd: VBoxContainer = _make_armory_column(0.88)
 	grid_row.add_child(col_shd)
 	col_shd.add_child(_make_col_header("SHIELDS"))
 	_add_shield_card(col_shd, GameEnums.ArmorType.LIGHT, "LIGHT SHIELDS", 25, 400)
 	_add_shield_card(col_shd, GameEnums.ArmorType.HEAVY, "HEAVY SHIELDS", 50, 1000)
 
-	# Bottom Row: UTILITY / ABILITIES (spanning all 5 columns — slightly larger for visibility)
+	# Bottom Row: ABILITIES (spanning all 5 columns, generous horizontal fit!)
 	var util_wrap: VBoxContainer = VBoxContainer.new()
-	util_wrap.custom_minimum_size = Vector2(0, 88)
-	util_wrap.add_theme_constant_override("separation", 4)
+	util_wrap.custom_minimum_size = Vector2(0, 92)
+	util_wrap.add_theme_constant_override("separation", 5)
 	center_col.add_child(util_wrap)
 
 	util_wrap.add_child(_make_col_header("ABILITIES"))
@@ -308,78 +338,109 @@ func _build_ui() -> void:
 	_add_utility_card(util_row, GameEnums.UtilityType.MOLLY, "HOT HANDS", GameEnums.utility_key_label(GameEnums.UtilityType.MOLLY), "util_molly", "Fire pool that burns foes and heals you. LMB throws far, RMB lobs close.")
 	_add_utility_card(util_row, GameEnums.UtilityType.HEAL, "HEALING ORB", GameEnums.utility_key_label(GameEnums.UtilityType.HEAL), "util_heal", "Heals a wounded teammate (LMB) or yourself (RMB) up to 100 HP.")
 
-	# ---------- RIGHT: CLEAN FIXED-WIDTH WEAPON / ITEM DETAILS INSPECTOR ----------
+	# ---------- RIGHT: REFINED ITEM INSPECTOR ----------
 	var insp_panel: PanelContainer = PanelContainer.new()
-	insp_panel.custom_minimum_size = Vector2(248, 0)
+	insp_panel.custom_minimum_size = Vector2(252, 0)
 	insp_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
 	insp_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	insp_panel.clip_contents = true
-	insp_panel.add_theme_stylebox_override("panel", _style_box(Color(0.06, 0.055, 0.05, 0.50), Color(0.9, 0.9, 0.85, 0.10), 1, 1, 10, 8, 0))
+	insp_panel.add_theme_stylebox_override("panel", _style_box(COL_PANEL, COL_BORDER_SOFT, 1, 1, 11, 10, 3))
 	body.add_child(insp_panel)
 
 	var ivb: VBoxContainer = VBoxContainer.new()
-	ivb.add_theme_constant_override("separation", 6)
+	ivb.add_theme_constant_override("separation", 8)
 	insp_panel.add_child(ivb)
 
-	# Sage-teal header bar: Name on left, Category on right (matches Image 2)
+	# Crisp inspector header (never clips category label!)
 	var insp_hdr: PanelContainer = PanelContainer.new()
-	insp_hdr.add_theme_stylebox_override("panel", _style_box(Color(0.24, 0.36, 0.30, 0.84), Color(0, 0, 0, 0), 0, 0, 10, 5, 0))
+	insp_hdr.add_theme_stylebox_override("panel", _style_box(
+		Color(0.088, 0.132, 0.184, 0.85),
+		COL_TEAL,
+		0, 0, 10, 6, 0, 3, 1
+	))
 	ivb.add_child(insp_hdr)
 	var name_row: HBoxContainer = HBoxContainer.new()
-	_insp_name = UITheme.make_label("VANDAL", 16, Color(0.98, 0.98, 0.96), HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.HEADING_BOLD, 1)
+	name_row.add_theme_constant_override("separation", 8)
+	_insp_name = UITheme.make_label("VANDAL", 17, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.HEADING_BOLD, 1)
 	_insp_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_insp_name.clip_text = true
-	_insp_cat = UITheme.make_label("RIFLE", 10, Color(0.86, 0.94, 0.90), HORIZONTAL_ALIGNMENT_RIGHT, UITheme.FontRole.UI_BOLD, 1)
+	_insp_cat = UITheme.make_label("RIFLE", 9, COL_TEAL, HORIZONTAL_ALIGNMENT_RIGHT, UITheme.FontRole.UI_BOLD, 1)
+	_insp_cat.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_insp_cat.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_insp_cat.clip_text = true
 	name_row.add_child(_insp_name)
 	name_row.add_child(_insp_cat)
 	insp_hdr.add_child(name_row)
 
-	# Compact price row + hidden icon ref for backwards compatibility
-	var price_row: HBoxContainer = HBoxContainer.new()
-	_insp_price = UITheme.make_label("¤ 2,900", 15, Color(0.96, 0.95, 0.90), HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_BOLD, 1)
-	_insp_price.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	price_row.add_child(_insp_price)
+	# Dedicated recessed weapon/item silhouette preview frame
+	var preview_frame: PanelContainer = PanelContainer.new()
+	preview_frame.custom_minimum_size = Vector2(0, 76)
+	preview_frame.add_theme_stylebox_override("panel", _style_box(
+		Color(0.036, 0.054, 0.082, 0.78),
+		Color(0.30, 0.40, 0.52, 0.30),
+		1, 1, 10, 6, 3
+	))
 	_insp_icon = BuyIcon.new()
-	_insp_icon.setup("vandal", COL_IVORY, 2.0, 2.0)
-	_insp_icon.custom_minimum_size = Vector2(54, 22)
-	price_row.add_child(_insp_icon)
+	_insp_icon.setup("vandal", COL_IVORY, 6.0, 4.0)
+	_insp_icon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_insp_icon.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	preview_frame.add_child(_insp_icon)
+	ivb.add_child(preview_frame)
+
+	# Price & trait badges row
+	var price_row: HBoxContainer = HBoxContainer.new()
+	price_row.add_theme_constant_override("separation", 8)
+	_insp_price = UITheme.make_label("¤ 2,900", 18, COL_CREDS, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.DISPLAY_SEMI, 1)
+	_insp_price.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	price_row.add_child(_insp_price)
+	_insp_traits = HBoxContainer.new()
+	_insp_traits.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_insp_traits.alignment = BoxContainer.ALIGNMENT_END
+	_insp_traits.add_theme_constant_override("separation", 4)
+	price_row.add_child(_insp_traits)
 	ivb.add_child(price_row)
 
-	_insp_traits = HBoxContainer.new()
-	_insp_traits.add_theme_constant_override("separation", 4)
-	ivb.add_child(_insp_traits)
+	var sep1: ColorRect = ColorRect.new()
+	sep1.custom_minimum_size = Vector2(0, 1)
+	sep1.color = Color(0.75, 0.84, 0.94, 0.12)
+	ivb.add_child(sep1)
 
-	# Stat bars grid
+	# Stat bars grid (clean compact vertical rhythm)
 	_insp_stats_box = VBoxContainer.new()
-	_insp_stats_box.add_theme_constant_override("separation", 5)
-	_insp_stats_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_insp_stats_box.add_theme_constant_override("separation", 7)
 	ivb.add_child(_insp_stats_box)
+
+	var sep2: ColorRect = ColorRect.new()
+	sep2.custom_minimum_size = Vector2(0, 1)
+	sep2.color = Color(0.75, 0.84, 0.94, 0.12)
+	ivb.add_child(sep2)
 
 	# Damage by range table
 	_insp_dmg_box = VBoxContainer.new()
 	_insp_dmg_box.add_theme_constant_override("separation", 3)
 	ivb.add_child(_insp_dmg_box)
 
-	# Bottom inspector quick-action button
-	_insp_action_btn = _make_tactical_button("BUY  —  ¤ 2,900", true, 32)
+	var insp_spacer: Control = Control.new()
+	insp_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ivb.add_child(insp_spacer)
+
+	# Bottom inspector quick-action button + subtle hint line
+	_insp_action_btn = _make_tactical_button("BUY  —  ¤ 2,900", true, 36)
 	_insp_action_btn.pressed.connect(_on_inspector_action_pressed)
 	ivb.add_child(_insp_action_btn)
 
-	_insp_sub_hint = UITheme.make_label("", 9, COL_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-	_insp_sub_hint.visible = false
+	_insp_sub_hint = UITheme.make_label("LMB: Buy   •   RMB: Refund / Req", 10, COL_MUTED, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.BODY)
+	_insp_sub_hint.visible = true
 	ivb.add_child(_insp_sub_hint)
 
 	# ===================== MINIMAL BOTTOM STATUS BAR =====================
 	var footer: HBoxContainer = HBoxContainer.new()
-	footer.custom_minimum_size = Vector2(0, 20)
+	footer.custom_minimum_size = Vector2(0, 22)
 	footer.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(footer)
 
 	_status_pill = PanelContainer.new()
 	_status_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_status_pill.add_theme_stylebox_override("panel", _style_box(Color(0.06, 0.09, 0.13, 0.0), Color(0, 0, 0, 0), 0, 0, 10, 2, 2))
+	_status_pill.add_theme_stylebox_override("panel", _style_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 0, 12, 2, 3))
 	_status_lbl = UITheme.make_label("", 11, COL_TEAL, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.BODY_MEDIUM)
 	_status_pill.add_child(_status_lbl)
 	footer.add_child(_status_pill)
@@ -404,26 +465,26 @@ func _make_tactical_button(text: String, accent: bool, min_h: int) -> Button:
 	b.add_theme_color_override("font_color", Color.WHITE if accent else COL_IVORY)
 	b.add_theme_color_override("font_hover_color", Color.WHITE)
 	b.add_theme_color_override("font_pressed_color", Color.WHITE)
-	b.add_theme_color_override("font_disabled_color", Color(0.45, 0.50, 0.56))
+	b.add_theme_color_override("font_disabled_color", Color(0.46, 0.52, 0.59))
 	var n: StyleBoxFlat = _style_box(
-		Color(0.92, 0.24, 0.30, 0.96) if accent else Color(0.11, 0.16, 0.22, 0.94),
-		Color(1.0, 0.45, 0.49, 0.90) if accent else COL_BORDER,
-		1, 1, 12, 5, 2
+		Color(0.92, 0.24, 0.30, 0.96) if accent else Color(0.10, 0.145, 0.20, 0.90),
+		Color(1.0, 0.52, 0.55, 0.85) if accent else COL_BORDER,
+		1, 1, 12, 5, 3
 	)
 	var h: StyleBoxFlat = _style_box(
-		Color(1.0, 0.33, 0.39, 1.0) if accent else Color(0.17, 0.24, 0.32, 1.0),
-		Color(1.0, 0.65, 0.68, 1.0) if accent else COL_TEAL,
-		1, 1, 12, 5, 2
+		Color(1.0, 0.33, 0.39, 1.0) if accent else Color(0.16, 0.225, 0.30, 0.98),
+		Color(1.0, 0.70, 0.72, 1.0) if accent else COL_TEAL,
+		1, 1, 12, 5, 3
 	)
 	var p: StyleBoxFlat = _style_box(
-		Color(0.75, 0.17, 0.22, 1.0) if accent else Color(0.08, 0.12, 0.17, 1.0),
+		Color(0.75, 0.17, 0.22, 1.0) if accent else Color(0.075, 0.11, 0.155, 1.0),
 		COL_RED if accent else COL_TEAL,
-		1, 1, 12, 5, 2
+		1, 1, 12, 5, 3
 	)
 	var d: StyleBoxFlat = _style_box(
 		Color(0.06, 0.085, 0.115, 0.68),
-		Color(0.18, 0.23, 0.29, 0.45),
-		1, 1, 12, 5, 2
+		Color(0.20, 0.26, 0.33, 0.40),
+		1, 1, 12, 5, 3
 	)
 	b.add_theme_stylebox_override("normal", n)
 	b.add_theme_stylebox_override("hover", h)
@@ -431,26 +492,6 @@ func _make_tactical_button(text: String, accent: bool, min_h: int) -> Button:
 	b.add_theme_stylebox_override("focus", h)
 	b.add_theme_stylebox_override("disabled", d)
 	return b
-
-func _make_econ_row(label_txt: String, val_txt: String, col: Color) -> HBoxContainer:
-	var hb: HBoxContainer = HBoxContainer.new()
-	var l: Label = UITheme.make_label(label_txt, 10, COL_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI)
-	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hb.add_child(l)
-	hb.add_child(UITheme.make_label(val_txt, 10, col, HORIZONTAL_ALIGNMENT_RIGHT, UITheme.FontRole.UI_SEMI))
-	return hb
-
-func _make_key_hint(key_txt: String, desc_txt: String) -> HBoxContainer:
-	var hb: HBoxContainer = HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 5)
-	var cap: PanelContainer = PanelContainer.new()
-	cap.add_theme_stylebox_override("panel", _style_box(Color(0.13, 0.18, 0.24, 0.92), COL_BORDER, 1, 1, 6, 1, 2))
-	cap.add_child(UITheme.make_label(key_txt, 9, COL_IVORY, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_BOLD, 0))
-	hb.add_child(cap)
-	var dl: Label = UITheme.make_label(desc_txt, 10, COL_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.BODY)
-	dl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hb.add_child(dl)
-	return hb
 
 # ===================== CARD BUILDERS =====================
 
@@ -468,10 +509,10 @@ func _add_weapon_card(parent: Control, wid: String) -> void:
 
 	var vb: VBoxContainer = VBoxContainer.new()
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_theme_constant_override("separation", 0)
+	vb.add_theme_constant_override("separation", 1)
 	card.add_child(vb)
 
-	# Minimal hidden top row kept for compatibility (no visual clutter on cards)
+	# Hidden compatibility nodes
 	var top_row: HBoxContainer = HBoxContainer.new()
 	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_row.visible = false
@@ -484,20 +525,20 @@ func _add_weapon_card(parent: Control, wid: String) -> void:
 	req_btn.visible = false
 	top_row.add_child(req_btn)
 
-	# Weapon silhouette icon (clean, centered)
+	# Centered vector silhouette icon
 	var icon: BuyIcon = BuyIcon.new()
-	icon.setup(wid, COL_IVORY, 8.0, 4.0)
+	icon.setup(wid, COL_IVORY, 6.0, 3.0)
 	icon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	icon.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vb.add_child(icon)
 
-	# Bottom-left stacked Price + Name (matches Image 2)
+	# Bottom-left stacked Price + Weapon Name
 	var bot_vb: VBoxContainer = VBoxContainer.new()
 	bot_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bot_vb.add_theme_constant_override("separation", 0)
 	vb.add_child(bot_vb)
 
-	var price_lbl: Label = UITheme.make_label("", 9, Color(0.92, 0.91, 0.88, 0.90), HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI, 0)
+	var price_lbl: Label = UITheme.make_label("", 9, Color(0.84, 0.90, 0.92, 0.90), HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI, 0)
 	bot_vb.add_child(price_lbl)
 
 	var name_lbl: Label = UITheme.make_label(w.display_name.to_upper(), 10, COL_IVORY, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_BOLD, 1)
@@ -552,6 +593,7 @@ func _add_shield_card(parent: Control, armor_type: int, title: String, amount: i
 
 	var vb: VBoxContainer = VBoxContainer.new()
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.add_theme_constant_override("separation", 6)
 	card.add_child(vb)
 
@@ -561,14 +603,18 @@ func _add_shield_card(parent: Control, armor_type: int, title: String, amount: i
 	vb.add_child(state_lbl)
 
 	var icon: BuyIcon = BuyIcon.new()
-	icon.setup("shield_heavy" if armor_type == GameEnums.ArmorType.HEAVY else "shield_light", COL_IVORY, 12.0, 4.0)
+	icon.setup("shield_heavy" if armor_type == GameEnums.ArmorType.HEAVY else "shield_light", COL_IVORY, 8.0, 4.0)
+	icon.custom_minimum_size = Vector2(0, 86)
 	icon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	icon.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vb.add_child(icon)
 
-	var amt_lbl: Label = UITheme.make_label("+%d" % amount, 28, COL_IVORY, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.DISPLAY, 1)
+	var amt_lbl: Label = UITheme.make_label("+%d" % amount, 30, COL_IVORY, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.DISPLAY, 1)
 	vb.add_child(amt_lbl)
 
+	var bar_wrap: MarginContainer = MarginContainer.new()
+	bar_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar_wrap.add_theme_constant_override("margin_left", 8)
+	bar_wrap.add_theme_constant_override("margin_right", 8)
 	var bar: ProgressBar = ProgressBar.new()
 	bar.max_value = 50.0
 	bar.value = float(amount)
@@ -576,13 +622,14 @@ func _add_shield_card(parent: Control, armor_type: int, title: String, amount: i
 	bar.custom_minimum_size = Vector2(0, 5)
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UITheme.style_progress_bar(bar, UITheme.ACCENT_BLUE if armor_type == GameEnums.ArmorType.LIGHT else COL_TEAL, Color(0.05, 0.08, 0.12, 0.85))
-	vb.add_child(bar)
+	bar_wrap.add_child(bar)
+	vb.add_child(bar_wrap)
 
 	var title_lbl: Label = UITheme.make_label(title, 10, COL_IVORY, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_BOLD, 1)
 	title_lbl.clip_text = true
 	vb.add_child(title_lbl)
 
-	var price_lbl: Label = UITheme.make_label("", 12, COL_CREDS, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_SEMI)
+	var price_lbl: Label = UITheme.make_label("", 11, COL_CREDS, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_SEMI)
 	vb.add_child(price_lbl)
 
 	var key: String = "a:%d" % armor_type
@@ -625,57 +672,67 @@ func _add_utility_card(parent: Control, utype: int, title: String, key_str: Stri
 	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	card.mouse_filter = Control.MOUSE_FILTER_STOP
 	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	card.clip_contents = true
 	parent.add_child(card)
 
 	var hb: HBoxContainer = HBoxContainer.new()
 	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hb.add_theme_constant_override("separation", 8)
+	hb.add_theme_constant_override("separation", 7)
 	card.add_child(hb)
 
-	# Keycap badge
+	# Compact crisp keycap badge
 	var kcap: PanelContainer = PanelContainer.new()
 	kcap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	kcap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	kcap.custom_minimum_size = Vector2(26, 26)
-	kcap.add_theme_stylebox_override("panel", _style_box(Color(0.05, 0.08, 0.12, 0.82), Color(0.92, 0.91, 0.88, 0.45), 1, 1, 4, 2, 2))
-	kcap.add_child(UITheme.make_label(key_str, 12, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_BOLD, 0))
+	kcap.custom_minimum_size = Vector2(22, 22)
+	kcap.add_theme_stylebox_override("panel", _style_box(Color(0.045, 0.068, 0.102, 0.88), Color(0.85, 0.90, 0.94, 0.36), 1, 1, 3, 1, 2))
+	kcap.add_child(UITheme.make_label(key_str, 11, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_BOLD, 0))
 	hb.add_child(kcap)
 
 	var icon: BuyIcon = BuyIcon.new()
-	icon.setup(icon_id, Color.WHITE, 2.0, 2.0)
-	icon.custom_minimum_size = Vector2(38, 38)
+	icon.setup(icon_id, Color.WHITE, 1.0, 1.0)
+	icon.custom_minimum_size = Vector2(30, 30)
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hb.add_child(icon)
 
+	# Right info stack: full-width Title on top, Pips + Count + Price on bottom (zero clipping!)
 	var vb: VBoxContainer = VBoxContainer.new()
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 3)
+	vb.add_theme_constant_override("separation", 4)
 	hb.add_child(vb)
 
-	var name_lbl: Label = UITheme.make_label(title, 12, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_BOLD, 1)
-	name_lbl.clip_text = true
+	var name_lbl: Label = UITheme.make_label(title, 11, Color.WHITE, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_BOLD, 0)
+	name_lbl.clip_text = false
 	vb.add_child(name_lbl)
 
-	# Dynamic charge pips (1..max_charges)
+	var meta_hb: HBoxContainer = HBoxContainer.new()
+	meta_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	meta_hb.add_theme_constant_override("separation", 4)
+	vb.add_child(meta_hb)
+
 	var pips_hb: HBoxContainer = HBoxContainer.new()
 	pips_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pips_hb.add_theme_constant_override("separation", 4)
+	pips_hb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pips_hb.add_theme_constant_override("separation", 3)
 	var pips: Array[ColorRect] = []
-	var pip_w: float = 15.0 if max_charges >= 3 else (22.0 if max_charges == 2 else 36.0)
+	var pip_w: float = 12.0 if max_charges >= 3 else (18.0 if max_charges == 2 else 28.0)
 	for _pi: int in range(max_charges):
 		var pr: ColorRect = ColorRect.new()
-		pr.custom_minimum_size = Vector2(pip_w, 6)
+		pr.custom_minimum_size = Vector2(pip_w, 5)
 		pr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pips_hb.add_child(pr)
 		pips.append(pr)
-	var count_lbl: Label = UITheme.make_label("0/%d" % max_charges, 10, Color(0.92, 0.91, 0.88, 0.85), HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI)
-	pips_hb.add_child(count_lbl)
-	vb.add_child(pips_hb)
+	meta_hb.add_child(pips_hb)
 
-	var price_lbl: Label = UITheme.make_label("", 11, COL_CREDS, HORIZONTAL_ALIGNMENT_RIGHT, UITheme.FontRole.UI_SEMI)
-	price_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hb.add_child(price_lbl)
+	var count_lbl: Label = UITheme.make_label("0/%d" % max_charges, 9, Color(0.84, 0.90, 0.92, 0.85), HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI, 0)
+	count_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	meta_hb.add_child(count_lbl)
+
+	var price_lbl: Label = UITheme.make_label("", 10, COL_CREDS, HORIZONTAL_ALIGNMENT_RIGHT, UITheme.FontRole.UI_BOLD, 0)
+	price_lbl.size_flags_horizontal = Control.SIZE_SHRINK_END
+	meta_hb.add_child(price_lbl)
 
 	var key: String = "u:%d" % utype
 	card.mouse_entered.connect(func() -> void:
@@ -730,7 +787,6 @@ func open_menu(free_mode: bool, credits: int, teammates_info: Array[Dictionary],
 	_set_status(message)
 	_refresh_all_cards()
 	_populate_teammates(teammates_info)
-	# Default inspector to player's currently owned primary or secondary
 	var default_wid: String = _primary_id if not _primary_id.is_empty() else (_secondary_id if not _secondary_id.is_empty() else "vandal")
 	if WeaponRegistry.get_weapon(default_wid) == null:
 		default_wid = "vandal"
@@ -776,7 +832,14 @@ func update_phase_timer(seconds: float) -> void:
 	_last_timer_sec = s
 	_timer_lbl.text = "%d:%02d" % [s / 60, s % 60]
 	var urgent: bool = (s <= 5 and s > 0)
-	_timer_lbl.add_theme_color_override("font_color", COL_RED if urgent else COL_AMBER)
+	var col: Color = COL_RED if urgent else COL_AMBER
+	_timer_lbl.add_theme_color_override("font_color", col)
+	if _timer_pill != null:
+		_timer_pill.add_theme_stylebox_override("panel", _style_box(
+			Color(0.22, 0.06, 0.08, 0.78) if urgent else Color(0.08, 0.12, 0.17, 0.72),
+			Color(col.r, col.g, col.b, 0.65),
+			1, 1, 10, 2, 3
+		))
 
 func play_feedback_sound(kind: String) -> void:
 	match kind:
@@ -826,12 +889,19 @@ func _fmt_credits(val: int) -> String:
 
 func _update_header() -> void:
 	if _free_mode:
-		_phase_badge_lbl.text = "FREE ARMORY"
+		_phase_badge_lbl.text = "PRACTICE ARMORY"
+		_phase_badge_lbl.add_theme_color_override("font_color", COL_IVORY)
 		_credits_lbl.text = "FREE LOADOUT"
 		_credits_lbl.add_theme_color_override("font_color", COL_TEAL)
 		_min_next_lbl.text = "ALL WEAPONS & GEAR UNLOCKED"
 		_timer_lbl.text = "FREE"
 		_timer_lbl.add_theme_color_override("font_color", COL_TEAL)
+		if _timer_pill != null:
+			_timer_pill.add_theme_stylebox_override("panel", _style_box(
+				Color(0.06, 0.19, 0.18, 0.72),
+				Color(COL_TEAL.r, COL_TEAL.g, COL_TEAL.b, 0.55),
+				1, 1, 10, 2, 3
+			))
 		_refund_btn.visible = false
 	else:
 		_phase_badge_lbl.text = "BUY PHASE" if _can_buy else "SHOP LOCKED"
@@ -850,25 +920,25 @@ func _update_header() -> void:
 func _set_status(msg: String) -> void:
 	_status_lbl.text = msg
 	if msg.is_empty():
-		_status_pill.add_theme_stylebox_override("panel", _style_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 0, 10, 3, 2))
+		_status_pill.add_theme_stylebox_override("panel", _style_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 0, 12, 2, 3))
 		return
 	var low: String = msg.to_lower()
 	var col: Color = COL_MUTED
-	var bg: Color = Color(0.08, 0.11, 0.16, 0.85)
+	var bg: Color = Color(0.075, 0.11, 0.16, 0.85)
 	if low.contains("insufficient") or low.contains("cannot") or low.contains("ended") or low.contains("return") or low.contains("invalid") or low.contains("already") or low.contains("maximum") or low.contains("move back") or low.contains("only allowed") or low.contains("heavy shields"):
 		col = COL_RED
 		bg = Color(0.24, 0.06, 0.08, 0.88)
 	elif low.contains("equipped") or low.contains("bought") or low.contains("upgraded"):
 		col = COL_TEAL
-		bg = Color(0.05, 0.18, 0.16, 0.88)
+		bg = Color(0.05, 0.19, 0.17, 0.88)
 	elif low.contains("refunded"):
 		col = COL_AMBER
 		bg = Color(0.22, 0.16, 0.05, 0.88)
 	_status_lbl.add_theme_color_override("font_color", col)
-	_status_pill.add_theme_stylebox_override("panel", _style_box(bg, Color(col.r, col.g, col.b, 0.55), 1, 1, 12, 3, 2, 3))
+	_status_pill.add_theme_stylebox_override("panel", _style_box(bg, Color(col.r, col.g, col.b, 0.58), 1, 1, 12, 2, 3, 3))
 
 func _refresh_all_cards() -> void:
-	# Weapons
+	# Weapons — cohesive slate-navy glass matching UITheme
 	for wid_v: Variant in _weapon_cards.keys():
 		var wid: String = str(wid_v)
 		var d: Dictionary = _weapon_cards[wid] as Dictionary
@@ -886,36 +956,37 @@ func _refresh_all_cards() -> void:
 		var locked: bool = (not _free_mode and not _can_buy)
 		var can_sell: bool = is_owned and _refundable_weapon_ids.has(wid) and not locked
 
-		var bg: Color = Color(0.16, 0.125, 0.105, 0.62)
-		var border_col: Color = Color(0.86, 0.82, 0.76, 0.14)
+		var bg: Color = COL_CARD
+		var border_col: Color = COL_BORDER_SOFT
 		var top_w: int = 1
 		var left_w: int = 1
-		var icon_col: Color = Color(0.95, 0.94, 0.92, 0.92)
-		var text_col: Color = Color(0.95, 0.94, 0.92)
-		var price_col: Color = Color(0.92, 0.90, 0.86, 0.90)
+		var icon_col: Color = Color(0.94, 0.93, 0.90, 0.94)
+		var text_col: Color = COL_IVORY
+		var price_col: Color = Color(0.76, 0.88, 0.86, 0.90)
 
 		if is_owned:
-			bg = Color(0.15, 0.36, 0.30, 0.78) if is_hovered else Color(0.13, 0.30, 0.25, 0.68)
-			border_col = Color(0.32, 0.92, 0.74, 0.92)
-			left_w = 2
-			icon_col = Color(0.98, 1.0, 0.99)
+			bg = Color(0.088, 0.270, 0.246, 0.82) if is_hovered else COL_CARD_OWNED
+			border_col = COL_TEAL
+			left_w = 3
+			icon_col = Color(0.97, 1.0, 0.99)
 			text_col = Color.WHITE
-			price_col = Color(0.86, 0.98, 0.94)
+			price_col = COL_TEAL
 		elif is_hovered:
-			bg = Color(0.24, 0.20, 0.17, 0.78)
-			border_col = Color(0.95, 0.92, 0.88, 0.65) if (affordable and not locked) else COL_RED
+			bg = COL_CARD_HOVER
+			border_col = Color(0.94, 0.92, 0.88, 0.78) if (affordable and not locked) else COL_RED
 			top_w = 1
-			icon_col = Color.WHITE if affordable else Color(0.76, 0.78, 0.80)
+			left_w = 2
+			icon_col = Color.WHITE if affordable else Color(0.74, 0.78, 0.84)
 			text_col = Color.WHITE
-			price_col = Color.WHITE if (affordable and not locked) else COL_RED
+			price_col = COL_CREDS if (affordable and not locked) else COL_RED
 		elif not affordable or locked:
-			bg = Color(0.10, 0.085, 0.075, 0.45)
-			border_col = Color(0.70, 0.66, 0.62, 0.08)
-			icon_col = Color(0.62, 0.60, 0.58, 0.52)
-			text_col = Color(0.68, 0.66, 0.64, 0.68)
-			price_col = COL_RED if not affordable else Color(0.62, 0.60, 0.58, 0.62)
+			bg = COL_CARD_DIM
+			border_col = Color(0.24, 0.31, 0.40, 0.22)
+			icon_col = Color(0.56, 0.62, 0.69, 0.48)
+			text_col = Color(0.64, 0.70, 0.76, 0.66)
+			price_col = COL_RED if not affordable else Color(0.58, 0.64, 0.72, 0.62)
 
-		card.add_theme_stylebox_override("panel", _style_box(bg, border_col, top_w, 1, 8, 4, 0, left_w))
+		card.add_theme_stylebox_override("panel", _style_box(bg, border_col, top_w, 1, 8, 5, 2, left_w))
 		icon.set_tint(icon_col)
 		name_lbl.add_theme_color_override("font_color", text_col)
 
@@ -954,13 +1025,15 @@ func _refresh_all_cards() -> void:
 		var bg: Color = COL_CARD
 		var border_col: Color = COL_BORDER_SOFT
 		var top_w: int = 1
+		var left_w: int = 1
 		var icon_col: Color = COL_IVORY
 		var price_col: Color = COL_CREDS
 
 		if is_equipped:
-			bg = Color(0.09, 0.24, 0.23, 0.96) if is_hovered else COL_CARD_OWNED
+			bg = Color(0.088, 0.270, 0.246, 0.82) if is_hovered else COL_CARD_OWNED
 			border_col = COL_TEAL
 			top_w = 2
+			left_w = 2
 			icon_col = COL_TEAL
 			state_lbl.text = "RMB SELL" if (_refundable_armor and not locked) else "EQUIPPED"
 			state_lbl.add_theme_color_override("font_color", COL_TEAL)
@@ -968,8 +1041,8 @@ func _refresh_all_cards() -> void:
 			price_col = COL_TEAL
 		elif is_downgrade:
 			bg = COL_CARD_DIM
-			border_col = Color(0.18, 0.23, 0.29, 0.32)
-			icon_col = Color(0.40, 0.45, 0.52, 0.65)
+			border_col = Color(0.20, 0.26, 0.34, 0.24)
+			icon_col = Color(0.45, 0.50, 0.58, 0.62)
 			state_lbl.text = "HEAVY ACTIVE"
 			state_lbl.add_theme_color_override("font_color", COL_MUTED)
 			price_lbl.text = _fmt_credits(base_cost)
@@ -985,7 +1058,7 @@ func _refresh_all_cards() -> void:
 			price_col = COL_CREDS if (affordable and not locked) else COL_RED
 		elif not affordable or locked:
 			bg = COL_CARD_DIM
-			icon_col = Color(0.45, 0.50, 0.56, 0.72)
+			icon_col = Color(0.48, 0.54, 0.62, 0.65)
 			state_lbl.text = ""
 			price_lbl.text = _fmt_credits(eff_cost)
 			price_col = COL_RED if not affordable else COL_MUTED
@@ -994,7 +1067,7 @@ func _refresh_all_cards() -> void:
 			state_lbl.add_theme_color_override("font_color", COL_AMBER)
 			price_lbl.text = "FREE" if _free_mode else _fmt_credits(eff_cost)
 
-		card.add_theme_stylebox_override("panel", _style_box(bg, border_col, top_w, 1, 8, 8, 2))
+		card.add_theme_stylebox_override("panel", _style_box(bg, border_col, top_w, 1, 8, 8, 2, left_w))
 		icon.set_tint(icon_col, UITheme.ACCENT_BLUE if at == GameEnums.ArmorType.LIGHT else COL_TEAL)
 		amt_lbl.add_theme_color_override("font_color", icon_col)
 		title_lbl.add_theme_color_override("font_color", COL_IVORY if (is_equipped or (affordable and not is_downgrade)) else COL_MUTED)
@@ -1021,19 +1094,21 @@ func _refresh_all_cards() -> void:
 
 		for pi: int in range(pips.size()):
 			var pr: ColorRect = pips[pi] as ColorRect
-			pr.color = COL_TEAL if cnt > pi else Color(0.22, 0.28, 0.36, 0.65)
+			pr.color = COL_TEAL if cnt > pi else Color(0.24, 0.31, 0.40, 0.65)
 		count_lbl.text = "%d/%d" % [cnt, max_charges]
 		count_lbl.add_theme_color_override("font_color", COL_TEAL if is_full else (COL_IVORY if cnt > 0 else COL_MUTED))
 
 		var bg: Color = COL_CARD
 		var border_col: Color = COL_BORDER_SOFT
 		var top_w: int = 1
+		var left_w: int = 1
 		var icon_col: Color = COL_IVORY
 		var price_col: Color = COL_CREDS
 
 		if is_full:
-			bg = Color(0.09, 0.24, 0.23, 0.80) if is_hovered else COL_CARD_OWNED
+			bg = Color(0.088, 0.270, 0.246, 0.82) if is_hovered else COL_CARD_OWNED
 			border_col = COL_TEAL
+			left_w = 3
 			icon_col = COL_TEAL
 			price_lbl.text = "FULL"
 			price_col = COL_TEAL
@@ -1046,15 +1121,16 @@ func _refresh_all_cards() -> void:
 			price_col = COL_CREDS if (affordable and not locked) else COL_RED
 		elif not affordable or locked:
 			bg = COL_CARD_DIM
-			icon_col = Color(0.45, 0.50, 0.56, 0.72)
+			icon_col = Color(0.48, 0.54, 0.62, 0.65)
 			price_lbl.text = _fmt_credits(cost)
 			price_col = COL_RED if not affordable else COL_MUTED
 		else:
 			if cnt > 0:
 				border_col = Color(COL_TEAL.r, COL_TEAL.g, COL_TEAL.b, 0.55)
+				left_w = 2
 			price_lbl.text = "FREE" if _free_mode else _fmt_credits(cost)
 
-		card.add_theme_stylebox_override("panel", _style_box(bg, border_col, top_w, 1, 8, 5, 2))
+		card.add_theme_stylebox_override("panel", _style_box(bg, border_col, top_w, 1, 8, 6, 2, left_w))
 		icon.set_tint(icon_col)
 		name_lbl.add_theme_color_override("font_color", COL_IVORY if (cnt > 0 or affordable) else COL_MUTED)
 		price_lbl.add_theme_color_override("font_color", price_col)
@@ -1066,7 +1142,7 @@ func _inspect_weapon(wid: String) -> void:
 	if w == null:
 		return
 	_insp_state = {"kind": "weapon", "id": wid}
-	_insp_icon.setup(wid, COL_IVORY, 6.0, 6.0)
+	_insp_icon.setup(wid, COL_IVORY, 6.0, 4.0)
 	_insp_name.text = w.display_name.to_upper()
 	_insp_cat.text = _category_name(w.category)
 	_insp_price.text = "FREE" if (_free_mode or w.cost == 0) else _fmt_credits(w.cost)
@@ -1085,11 +1161,11 @@ func _inspect_weapon(wid: String) -> void:
 	if w.is_silenced:
 		_insp_traits.add_child(UITheme.make_badge("SILENCED", UITheme.ACCENT_BLUE))
 	if w.has_scope:
-		_insp_traits.add_child(UITheme.make_badge("DUAL ZOOM" if w.secondary_zoom_fov > 0.0 else "SCOPED", COL_AMBER))
+		_insp_traits.add_child(UITheme.make_badge("2× ZOOM" if w.secondary_zoom_fov > 0.0 else "SCOPED", COL_AMBER))
 	elif w.can_ads:
 		_insp_traits.add_child(UITheme.make_badge("ADS", COL_MUTED))
 	if w.pellets > 1:
-		_insp_traits.add_child(UITheme.make_badge("%d PELLETS" % w.pellets, COL_TEAL))
+		_insp_traits.add_child(UITheme.make_badge("%dP" % w.pellets, COL_TEAL))
 
 	# Damage bands table
 	for c: Node in _insp_dmg_box.get_children():
@@ -1111,7 +1187,6 @@ func _inspect_weapon(wid: String) -> void:
 	else:
 		bands.append(["ALL RANGE", int(w.damage * w.headshot_multiplier), int(w.damage), int(w.damage * w.limb_multiplier)])
 
-	# Table header
 	var th: HBoxContainer = HBoxContainer.new()
 	var rh: Label = UITheme.make_label("RANGE", 9, COL_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_BOLD, 1)
 	rh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1122,11 +1197,13 @@ func _inspect_weapon(wid: String) -> void:
 		th.add_child(hl)
 	_insp_dmg_box.add_child(th)
 
-	for b: Array in bands:
+	for bi: int in range(bands.size()):
+		var b: Array = bands[bi]
 		var row: PanelContainer = PanelContainer.new()
-		row.add_theme_stylebox_override("panel", _style_box(Color(0.05, 0.08, 0.115, 0.72), Color(0, 0, 0, 0), 0, 0, 6, 3, 2))
+		var rbg: Color = Color(0.082, 0.118, 0.168, 0.56) if bi % 2 == 0 else Color(0.045, 0.068, 0.100, 0.62)
+		row.add_theme_stylebox_override("panel", _style_box(rbg, Color(0, 0, 0, 0), 0, 0, 7, 4, 2))
 		var hb: HBoxContainer = HBoxContainer.new()
-		var rl: Label = UITheme.make_label(str(b[0]), 10, COL_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI)
+		var rl: Label = UITheme.make_label(str(b[0]), 10, COL_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI)
 		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.add_child(rl)
 		for idx: int in [1, 2, 3]:
@@ -1152,7 +1229,7 @@ func _inspect_weapon(wid: String) -> void:
 
 func _inspect_shield(armor_type: int, title: String, amount: int, cost: int) -> void:
 	_insp_state = {"kind": "armor", "id": armor_type}
-	_insp_icon.setup("shield_heavy" if armor_type == GameEnums.ArmorType.HEAVY else "shield_light", COL_TEAL if armor_type == GameEnums.ArmorType.HEAVY else UITheme.ACCENT_BLUE, 18.0, 6.0)
+	_insp_icon.setup("shield_heavy" if armor_type == GameEnums.ArmorType.HEAVY else "shield_light", COL_TEAL if armor_type == GameEnums.ArmorType.HEAVY else UITheme.ACCENT_BLUE, 10.0, 6.0)
 	_insp_name.text = title
 	_insp_cat.text = "ARMOR"
 	var is_upgrade: bool = (armor_type == GameEnums.ArmorType.HEAVY and _armor_type == GameEnums.ArmorType.LIGHT and not _free_mode)
@@ -1162,8 +1239,8 @@ func _inspect_shield(armor_type: int, title: String, amount: int, cost: int) -> 
 
 	for c: Node in _insp_traits.get_children():
 		c.queue_free()
-	_insp_traits.add_child(UITheme.make_badge("+%d ARMOR" % amount, UITheme.ACCENT_BLUE if armor_type == GameEnums.ArmorType.LIGHT else COL_TEAL))
-	_insp_traits.add_child(UITheme.make_badge("66% ABSORB", COL_MUTED))
+	_insp_traits.add_child(UITheme.make_badge("+%d AP" % amount, UITheme.ACCENT_BLUE if armor_type == GameEnums.ArmorType.LIGHT else COL_TEAL))
+	_insp_traits.add_child(UITheme.make_badge("66% ABS", COL_MUTED))
 
 	for c: Node in _insp_dmg_box.get_children():
 		c.queue_free()
@@ -1182,15 +1259,15 @@ func _inspect_shield(armor_type: int, title: String, amount: int, cost: int) -> 
 func _inspect_utility(utype: int, title: String, key_str: String, icon_id: String, cost: int, desc: String) -> void:
 	var max_c: int = GameEnums.utility_max_charges(utype)
 	_insp_state = {"kind": "utility", "id": utype}
-	_insp_icon.setup(icon_id, COL_TEAL, 18.0, 8.0)
+	_insp_icon.setup(icon_id, COL_TEAL, 10.0, 6.0)
 	_insp_name.text = title
-	_insp_cat.text = "ABILITY  •  KEY [%s]" % key_str
+	_insp_cat.text = "KEY %s" % key_str
 	_insp_price.text = "FREE" if _free_mode else _fmt_credits(cost)
 	_insp_price.add_theme_color_override("font_color", COL_CREDS if (_free_mode or cost <= _current_credits) else COL_RED)
 
 	for c: Node in _insp_traits.get_children():
 		c.queue_free()
-	_insp_traits.add_child(UITheme.make_badge("KEY %s" % key_str, COL_TEAL))
+	_insp_traits.add_child(UITheme.make_badge("ABILITY", COL_TEAL))
 	_insp_traits.add_child(UITheme.make_badge("MAX %d" % max_c, COL_MUTED))
 
 	for c: Node in _insp_dmg_box.get_children():
@@ -1208,7 +1285,7 @@ func _inspect_utility(utype: int, title: String, key_str: String, icon_id: Strin
 
 func _add_stat_bar(parent: Control, label_txt: String, val_txt: String, ratio: float, col: Color) -> void:
 	var vb: VBoxContainer = VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 2)
+	vb.add_theme_constant_override("separation", 3)
 	var row: HBoxContainer = HBoxContainer.new()
 	var l: Label = UITheme.make_label(label_txt, 9, COL_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_BOLD, 1)
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1219,8 +1296,8 @@ func _add_stat_bar(parent: Control, label_txt: String, val_txt: String, ratio: f
 	pb.max_value = 1.0
 	pb.value = clampf(ratio, 0.0, 1.0)
 	pb.show_percentage = false
-	pb.custom_minimum_size = Vector2(0, 4)
-	UITheme.style_progress_bar(pb, col, Color(0.14, 0.19, 0.25, 0.85))
+	pb.custom_minimum_size = Vector2(0, 5)
+	UITheme.style_progress_bar(pb, col, Color(0.11, 0.16, 0.22, 0.85))
 	vb.add_child(pb)
 	parent.add_child(vb)
 
@@ -1326,9 +1403,9 @@ func _category_name(cat: int) -> String:
 		GameEnums.WeaponCategory.RIFLE:
 			return "RIFLE"
 		GameEnums.WeaponCategory.SNIPER:
-			return "SNIPER RIFLE"
+			return "SNIPER"
 		GameEnums.WeaponCategory.HEAVY:
-			return "MACHINE GUN"
+			return "LMG"
 		_:
 			return "WEAPON"
 
@@ -1341,7 +1418,7 @@ func _populate_teammates(infos: Array[Dictionary]) -> void:
 		var is_me: bool = bool(info.get("is_local", false))
 		var card: PanelContainer = PanelContainer.new()
 		card.add_theme_stylebox_override("panel", _style_box(
-			Color(0.08, 0.17, 0.19, 0.66) if is_me else Color(0.085, 0.12, 0.165, 0.56),
+			Color(0.068, 0.210, 0.198, 0.72) if is_me else Color(0.082, 0.118, 0.166, 0.62),
 			COL_TEAL if is_me else COL_BORDER_SOFT,
 			1, 1, 8, 6, 2, 3 if is_me else 1
 		))

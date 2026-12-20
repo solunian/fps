@@ -1,10 +1,16 @@
 class_name AscentMap
 extends MapBase
 
+const CELL: float = 2.0
+const GRID_MIN_X: int = -56
+const GRID_MIN_Z: int = -60
+const GRID_COLS: int = 58 # x in [-56, 60)
+const GRID_ROWS: int = 60 # z in [-60, 60)
+
 func _ready() -> void:
 	map_id = "ascent"
 	map_display_name = "Ascent"
-	world_bounds = Rect2(-54.0, -58.0, 108.0, 116.0)
+	world_bounds = Rect2(-56.0, -60.0, 114.0, 120.0)
 	_build_map()
 
 func _wall(n: String, pos: Vector3, size: Vector3, mat: Material, cap_mat: Material = null, record_mini: bool = true) -> StaticBody3D:
@@ -26,9 +32,72 @@ func _roof_overhang(n: String, pos: Vector3, size: Vector3, mat: Material) -> vo
 
 func _cypress_tree(n: String, base_pos: Vector3, trunk_mat: Material, foliage_mat: Material) -> void:
 	MapBuilderHelper.add_box(self, n + "_Trunk", base_pos + Vector3(0.0, 1.4, 0.0), Vector3(0.55, 2.8, 0.55), trunk_mat, true, GameEnums.LAYER_WORLD, 1.5, true)
-	MapBuilderHelper.add_box(self, n + "_Crown1", base_pos + Vector3(0.0, 4.0, 0.0), Vector3(1.8, 2.6, 1.8), foliage_mat, false, 0, 1.8, true)
-	MapBuilderHelper.add_box(self, n + "_Crown2", base_pos + Vector3(0.0, 6.0, 0.0), Vector3(1.1, 2.0, 1.1), foliage_mat, false, 0, 1.5, true)
+	var curb_mat: Material = ProceduralTextures.get_material("ascent_stone_light")
+	MapBuilderHelper.add_trim_strip(self, n + "_Planter", base_pos + Vector3(0.0, 0.24, 0.0), Vector3(1.85, 0.48, 1.85), curb_mat, true)
+	MapBuilderHelper.add_box(self, n + "_Crown1", base_pos + Vector3(0.0, 3.3, 0.0), Vector3(1.95, 1.9, 1.95), foliage_mat, false, 0, 1.8, true)
+	MapBuilderHelper.add_box(self, n + "_Crown2", base_pos + Vector3(0.0, 4.9, 0.0), Vector3(1.50, 1.9, 1.50), foliage_mat, false, 0, 1.6, true)
+	MapBuilderHelper.add_box(self, n + "_Crown3", base_pos + Vector3(0.0, 6.25, 0.0), Vector3(0.95, 1.6, 0.95), foliage_mat, false, 0, 1.4, true)
+	MapBuilderHelper.add_box(self, n + "_Tip", base_pos + Vector3(0.0, 7.25, 0.0), Vector3(0.50, 0.95, 0.50), foliage_mat, false, 0, 1.2, true)
 	record_wall_for_minimap(base_pos + Vector3(0.0, 1.4, 0.0), Vector3(1.2, 2.8, 1.2), Color(0.22, 0.46, 0.25))
+
+func _carve_rect(grid: PackedByteArray, x0: int, z0: int, x1: int, z1: int) -> void:
+	var c0: int = clampi(int((x0 - GRID_MIN_X) / CELL), 0, GRID_COLS)
+	var c1: int = clampi(int((x1 - GRID_MIN_X) / CELL), 0, GRID_COLS)
+	var r0: int = clampi(int((z0 - GRID_MIN_Z) / CELL), 0, GRID_ROWS)
+	var r1: int = clampi(int((z1 - GRID_MIN_Z) / CELL), 0, GRID_ROWS)
+	for r: int in range(r0, r1):
+		for c: int in range(c0, c1):
+			grid[r * GRID_COLS + c] = 1
+
+func _add_region_floor(n: String, x0: float, z0: float, x1: float, z1: float, y: float, mat: Material) -> void:
+	var cx: float = (x0 + x1) * 0.5
+	var cz: float = (z0 + z1) * 0.5
+	MapBuilderHelper.add_box(self, n, Vector3(cx, y - 0.5, cz), Vector3(x1 - x0, 1.0, z1 - z0), mat, false, 0, 4.0, false)
+
+func _emit_merged_perimeter_walls(grid: PackedByteArray, mat: Material, cap_mat: Material) -> void:
+	var wall_mask: PackedByteArray = PackedByteArray()
+	wall_mask.resize(GRID_COLS * GRID_ROWS)
+	wall_mask.fill(0)
+
+	# Mark any unwalkable cell adjacent (8-way) to a walkable cell as a perimeter wall.
+	for r: int in range(GRID_ROWS):
+		for c: int in range(GRID_COLS):
+			if grid[r * GRID_COLS + c] != 0:
+				continue
+			var touches_floor: bool = false
+			for dr: int in range(-1, 2):
+				for dc: int in range(-1, 2):
+					if dr == 0 and dc == 0:
+						continue
+					var nr: int = r + dr
+					var nc: int = c + dc
+					if nr >= 0 and nr < GRID_ROWS and nc >= 0 and nc < GRID_COLS:
+						if grid[nr * GRID_COLS + nc] == 1:
+							touches_floor = true
+							break
+				if touches_floor:
+					break
+			if touches_floor:
+				wall_mask[r * GRID_COLS + c] = 1
+
+	# Greedy horizontal run merge for low draw call count and crisp minimap edges.
+	var wall_idx: int = 0
+	for r: int in range(GRID_ROWS):
+		var c: int = 0
+		while c < GRID_COLS:
+			if wall_mask[r * GRID_COLS + c] == 0:
+				c += 1
+				continue
+			var start_c: int = c
+			while c < GRID_COLS and wall_mask[r * GRID_COLS + c] == 1:
+				c += 1
+			var run_len: int = c - start_c
+			var wx: float = GRID_MIN_X + (start_c + run_len * 0.5) * CELL
+			var wz: float = GRID_MIN_Z + (r + 0.5) * CELL
+			var w: float = run_len * CELL
+			wall_idx += 1
+			var use_mat: Material = mat
+			_wall("PWall_%d" % wall_idx, Vector3(wx, 4.0, wz), Vector3(w, 8.0, CELL), use_mat, cap_mat, true)
 
 func _build_map() -> void:
 	var m_cobble: Material = ProceduralTextures.get_material("ascent_cobble")
@@ -44,213 +113,243 @@ func _build_map() -> void:
 	var m_barrier: Material = ProceduralTextures.get_material("barrier_shader")
 	var m_hazard: Material = ProceduralTextures.get_material("hazard_trim")
 
-	# Bright Mediterranean late-afternoon sunlight
-	MapBuilderHelper.add_lighting(self, Vector3(-42, 48, 0))
+	MapBuilderHelper.add_lighting(self, Vector3(-42, 48, 0), "mediterranean")
 
-	# Base piazza floors
-	MapBuilderHelper.add_box(self, "Floor_Base", Vector3(0, -0.5, 0), Vector3(108, 1.0, 116), m_cobble, true, GameEnums.LAYER_WORLD, 4.0, false)
-	MapBuilderHelper.add_box(self, "Floor_MidPiazza", Vector3(0, -0.488, 0), Vector3(32, 1.0, 56), m_stone, false, 0, 4.0, false)
-	MapBuilderHelper.add_box(self, "Floor_SiteA", Vector3(-37, -0.488, -6), Vector3(26, 1.0, 28), m_stone, false, 0, 4.0, false)
-	MapBuilderHelper.add_box(self, "Floor_SiteB", Vector3(37, -0.488, -6), Vector3(26, 1.0, 28), m_stone, false, 0, 4.0, false)
+	# Solid base collision floor beneath the entire map footprint
+	MapBuilderHelper.add_box(self, "Floor_Base", Vector3(1.0, -0.5, 0.0), Vector3(116.0, 1.0, 120.0), m_cobble, true, GameEnums.LAYER_WORLD, 4.0, false)
 
-	# Perimeter stucco walls with terracotta roof caps
-	_wall("Wall_N", Vector3(0, 5.0, -58.0), Vector3(108, 10.0, 1.6), m_stucco, m_roof)
-	_wall("Wall_S", Vector3(0, 5.0, 58.0), Vector3(108, 10.0, 1.6), m_stucco, m_roof)
-	_wall("Wall_W", Vector3(-54.0, 5.0, 0), Vector3(1.6, 10.0, 116), m_stucco_warm, m_roof)
-	_wall("Wall_E", Vector3(54.0, 5.0, 0), Vector3(1.6, 10.0, 116), m_stucco_warm, m_roof)
+	# Carve the exact Ascent floorplan matching the top-down schematic (B = West, A = East)
+	var grid: PackedByteArray = PackedByteArray()
+	grid.resize(GRID_COLS * GRID_ROWS)
+	grid.fill(0)
 
-	# Architectural corner palazzos & bell tower silhouette
-	MapBuilderHelper.add_box(self, "Tower_NE", Vector3(48.0, 10.0, -52.0), Vector3(10.0, 20.0, 10.0), m_stucco_warm, false, 0, 4.0, true)
-	_roof_overhang("Tower_NE_Roof", Vector3(48.0, 20.4, -52.0), Vector3(11.4, 0.9, 11.4), m_roof)
-	MapBuilderHelper.add_box(self, "Tower_SW", Vector3(-48.0, 8.5, 52.0), Vector3(11.0, 17.0, 11.0), m_stucco, false, 0, 4.0, true)
-	_roof_overhang("Tower_SW_Roof", Vector3(-48.0, 17.4, 52.0), Vector3(12.2, 0.9, 12.2), m_roof)
+	# North / Defender side
+	_carve_rect(grid, -4, -56, 14, -38)   # Defender Spawn
+	_carve_rect(grid, -26, -46, -4, -38)  # Def -> B Hall
+	_carve_rect(grid, -26, -38, -16, -34) # Def -> B Entry
+	_carve_rect(grid, -4, -38, 10, -28)   # Def -> Mid Plaza
+	_carve_rect(grid, -6, -28, 6, -18)    # Mid Plaza
+	_carve_rect(grid, -16, -30, -6, -18)  # Mid Market
 
-	# === ATTACKER SPAWN (SOUTH) ===
-	_wall("AttDiv_W", Vector3(-20.0, 3.6, 36.0), Vector3(18.0, 7.2, 1.6), m_stucco, m_roof)
-	_wall("AttDiv_E", Vector3(20.0, 3.6, 36.0), Vector3(18.0, 7.2, 1.6), m_stucco, m_roof)
-	_crate("AttSpawn_Crate", Vector3(0.0, 0.85, 45.0), Vector3(3.2, 1.7, 2.0), m_crate_wood)
-	_wall("AttWall_W", Vector3(-45.0, 3.5, 36.0), Vector3(16.0, 7.0, 1.6), m_stucco_warm, m_roof)
-	_wall("AttWall_E", Vector3(45.0, 3.5, 36.0), Vector3(16.0, 7.0, 1.6), m_stucco_warm, m_roof)
-	_cypress_tree("Tree_AttW", Vector3(-20.0, 0.0, 48.0), m_wood, m_foliage)
-	_cypress_tree("Tree_AttE", Vector3(20.0, 0.0, 48.0), m_wood, m_foliage)
+	# West / B Site & B Lobby
+	_carve_rect(grid, -52, -34, -42, -22) # B Boat House
+	_carve_rect(grid, -42, -36, -16, -18) # B Site
+	_carve_rect(grid, -34, -18, -18, -4)  # B Main
+	_carve_rect(grid, -36, -4, -20, 14)   # B Lobby
+	_carve_rect(grid, -30, 14, -20, 36)   # B Lobby -> Attacker Spawn
 
-	# === DEFENDER SPAWN (NORTH) ===
-	_wall("DefDiv_W", Vector3(-20.0, 3.6, -36.0), Vector3(18.0, 7.2, 1.6), m_stucco, m_roof)
-	_wall("DefDiv_E", Vector3(20.0, 3.6, -36.0), Vector3(18.0, 7.2, 1.6), m_stucco, m_roof)
-	_wall("DefSide_W", Vector3(-45.0, 3.6, -36.0), Vector3(16.0, 7.2, 1.6), m_stucco_warm, m_roof)
-	_wall("DefSide_E", Vector3(45.0, 3.6, -36.0), Vector3(16.0, 7.2, 1.6), m_stucco_warm, m_roof)
-	_crate("DefSpawn_Cover", Vector3(0.0, 0.85, -45.0), Vector3(3.2, 1.7, 2.0), m_teal)
-	_cypress_tree("Tree_DefW", Vector3(-18.0, 0.0, -48.0), m_wood, m_foliage)
-	_cypress_tree("Tree_DefE", Vector3(18.0, 0.0, -48.0), m_wood, m_foliage)
+	# Center / Mid
+	_carve_rect(grid, -10, -18, 6, -8)    # Mid Bottom
+	_carve_rect(grid, -10, -8, 8, 10)     # Mid Courtyard
+	_carve_rect(grid, -20, 0, -10, 8)     # Mid Link
+	_carve_rect(grid, 4, -8, 12, 18)      # Mid Catwalk
+	_carve_rect(grid, 4, 14, 18, 22)      # Mid Top
+	_carve_rect(grid, 12, -8, 22, -2)     # Mid Cubby
 
-	# === MID COURTYARD (CENTER PIAZZA) ===
-	# Main dividing walls separating Mid from A & B
-	_wall("MidWall_W_S", Vector3(-19.0, 3.5, 19.0), Vector3(1.8, 7.0, 22.0), m_stucco_warm, m_roof)
-	_wall("MidWall_W_N", Vector3(-19.0, 3.5, -21.0), Vector3(1.8, 7.0, 14.0), m_stucco_warm, m_roof)
-	_wall("MidWall_E_S", Vector3(19.0, 3.5, 19.0), Vector3(1.8, 7.0, 22.0), m_stucco_warm, m_roof)
-	_wall("MidWall_E_N", Vector3(19.0, 3.5, -22.5), Vector3(1.8, 7.0, 11.0), m_stucco_warm, m_roof)
+	# East / A Site, Garden, Tree, Main, Wine, Lobby
+	_carve_rect(grid, 14, -46, 30, -38)   # Def -> A Hall
+	_carve_rect(grid, 14, -38, 20, -28)   # Def -> Garden
+	_carve_rect(grid, 24, -38, 32, -28)   # A Window
+	_carve_rect(grid, 16, -28, 26, -18)   # A Garden
+	_carve_rect(grid, 30, -36, 50, -28)   # A Rafters
+	_carve_rect(grid, 14, -18, 28, -8)    # A Tree
+	_carve_rect(grid, 28, -28, 50, -8)    # A Site
+	_carve_rect(grid, 22, -8, 42, 0)      # A Main
+	_carve_rect(grid, 42, -8, 52, 0)      # A Wine
+	_carve_rect(grid, 22, 0, 32, 8)       # A Main -> A Lobby
+	_carve_rect(grid, 18, 8, 32, 24)      # A Lobby
+	_carve_rect(grid, 14, 24, 24, 32)     # A Lobby -> Attacker Spawn
 
-	# Central Piazza Fountain / Pillar landmark
-	_crate("Mid_FountainBase", Vector3(0.0, 0.65, 2.0), Vector3(6.2, 1.3, 6.2), m_trim)
-	_wall("Mid_FountainSpire", Vector3(0.0, 2.0, 2.0), Vector3(2.2, 2.7, 2.2), m_stucco, m_teal)
+	# South / Attacker Spawn
+	_carve_rect(grid, -24, 30, 24, 44)    # Attacker Spawn
+	_carve_rect(grid, -18, 44, -4, 54)    # Attacker Spawn south alcove
 
-	# Elevated Catwalk along West Mid leading into Tree / A Short
-	MapBuilderHelper.add_box(self, "Catwalk_Deck", Vector3(-14.0, 0.7, -5.0), Vector3(6.0, 1.4, 22.0), m_stone, true, GameEnums.LAYER_WORLD, 2.5, true)
-	MapBuilderHelper.add_box(self, "Catwalk_Edge", Vector3(-10.95, 1.32, -5.0), Vector3(0.18, 0.22, 22.0), m_trim, false, 0, 2.0, false)
-	MapBuilderHelper.add_ramp(self, "Catwalk_RampS", Vector3(-14.0, 0.0, 8.5), Vector3(6.0, 1.4, 5.0), 0.0, m_stone, 2.2)
-	MapBuilderHelper.add_ramp(self, "Catwalk_RampN", Vector3(-14.0, 0.0, -18.5), Vector3(6.0, 1.4, 5.0), 180.0, m_stone, 2.2)
-	_crate("Catwalk_Crate", Vector3(-15.5, 2.2, -3.0), Vector3(2.0, 1.6, 2.0), m_crate_wood)
+	# Visual floor zones for readability
+	_add_region_floor("Floor_DefSpawn", -4, -56, 14, -38, 0.012, m_stone)
+	_add_region_floor("Floor_AttSpawn", -24, 30, 24, 44, 0.012, m_stone)
+	_add_region_floor("Floor_BSite", -42, -36, -16, -18, 0.012, m_stone)
+	_add_region_floor("Floor_ASite", 28, -28, 50, -8, 0.012, m_stone)
+	_add_region_floor("Floor_MidPlaza", -6, -28, 6, -18, 0.012, m_stone)
+	_add_region_floor("Floor_MidCourt", -10, -8, 8, 10, 0.012, m_stone)
+	_add_region_floor("Floor_BLobby", -36, -4, -20, 14, 0.012, m_stone)
+	_add_region_floor("Floor_ALobby", 18, 8, 32, 24, 0.012, m_stone)
 
-	# Pizza / Mid Cubby (East Mid)
-	_wall("Mid_PizzaWall", Vector3(13.5, 2.8, 0.0), Vector3(1.6, 5.6, 9.0), m_stucco, m_roof)
-	_roof_overhang("Mid_PizzaAwning", Vector3(11.2, 4.2, 0.0), Vector3(3.6, 0.35, 8.6), m_teal)
-	_crate("Mid_PizzaBox", Vector3(8.5, 0.8, 12.0), Vector3(2.8, 1.6, 2.2), m_crate_wood)
-	_crate("Mid_LinkBox", Vector3(-6.0, 0.8, 18.0), Vector3(2.8, 1.6, 2.2), m_crate_wood)
+	# Perimeter stucco walls with terracotta roof caps derived directly from the carved grid
+	_emit_merged_perimeter_walls(grid, m_stucco, m_roof)
 
-	# Market (North-East connector between Mid and B Site)
-	_wall("Market_WallS", Vector3(19.0, 3.2, -10.5), Vector3(1.6, 6.4, 7.0), m_stucco, m_teal)
-	_crate("Market_Crate", Vector3(14.0, 0.9, -15.5), Vector3(2.4, 1.8, 2.0), m_crate_wood)
-	_roof_overhang("TopMid_Arch", Vector3(0.0, 6.8, -26.0), Vector3(22.0, 1.2, 2.2), m_stucco)
-	_wall("TopMid_ArchTrim", Vector3(0.0, 7.5, -26.0), Vector3(22.4, 0.4, 2.6), m_roof, null, false)
+	# === INTERIOR CHOKE DIVIDERS (preserving exact schematic doorways) ===
+	# B Site <-> B Main: two choke doorways at x=[-34,-29] and x=[-25,-18]
+	_wall("B_MainPillar", Vector3(-27.0, 3.6, -18.0), Vector3(4.0, 7.2, 1.8), m_stucco_warm, m_roof)
+	_roof_overhang("B_MainLintel", Vector3(-26.0, 6.8, -18.0), Vector3(16.0, 1.0, 2.2), m_stucco_warm)
 
-	# === SITE A (WEST) ===
-	# Wine cubby wall & A Main archway framing
-	_wall("A_WineWall", Vector3(-45.5, 3.2, 12.0), Vector3(1.6, 6.4, 10.0), m_stucco_warm, m_roof)
-	_wall("A_MainPillar", Vector3(-28.0, 3.5, 16.0), Vector3(4.0, 7.0, 4.0), m_stucco, m_teal)
-	_roof_overhang("A_MainLintel", Vector3(-36.0, 6.6, 16.0), Vector3(16.0, 1.1, 2.4), m_stucco_warm)
+	# Mid Market <-> Mid Bottom solid wall (market opens only to Mid Plaza and B Site)
+	_wall("Market_SouthWall", Vector3(-11.0, 3.6, -18.0), Vector3(10.0, 7.2, 1.8), m_stucco_warm, m_roof)
+	# Mid Plaza doorway frame
+	_roof_overhang("MidPlaza_Arch", Vector3(0.0, 6.8, -18.0), Vector3(12.0, 1.0, 2.2), m_stucco)
 
-	# Tree room connector between Catwalk and A Site
-	_wall("A_TreeWallS", Vector3(-25.5, 3.4, -2.5), Vector3(1.6, 6.8, 8.5), m_stucco, m_roof)
-	_cypress_tree("Tree_Courtyard", Vector3(-22.5, 0.0, -10.5), m_wood, m_foliage)
+	# Mid Cubby <-> A Tree: narrow doorway at x=[16, 22]
+	_wall("Tree_CubbyWallW", Vector3(14.0, 3.4, -8.0), Vector3(4.0, 6.8, 1.6), m_stucco, m_roof)
+	_wall("Tree_CubbyWallE", Vector3(25.0, 3.4, -8.0), Vector3(6.0, 6.8, 1.6), m_stucco, m_roof)
 
-	# Elevated A Heaven / Rafters overlooking Site A
-	MapBuilderHelper.add_box(self, "A_HeavenDeck", Vector3(-38.0, 1.4, -23.0), Vector3(18.0, 2.8, 8.0), m_stone, true, GameEnums.LAYER_WORLD, 2.5, true)
-	MapBuilderHelper.add_box(self, "A_HeavenRail", Vector3(-38.0, 3.15, -19.2), Vector3(10.0, 0.75, 0.4), m_trim, true, GameEnums.LAYER_WORLD, 2.0, true)
-	MapBuilderHelper.add_box(self, "A_HeavenHazard", Vector3(-38.0, 2.75, -19.0), Vector3(18.0, 0.16, 0.16), m_hazard, false, 0, 1.5, false)
-	MapBuilderHelper.add_ramp(self, "A_HeavenRamp", Vector3(-25.0, 0.0, -23.0), Vector3(8.0, 2.8, 8.0), 90.0, m_stone, 2.5)
-	_roof_overhang("A_HeavenRoof", Vector3(-38.0, 7.6, -23.0), Vector3(19.0, 0.5, 9.0), m_roof)
+	# A Site <-> A Main: doorway at x=[34, 42]
+	_wall("A_MainWallW", Vector3(31.0, 3.6, -8.0), Vector3(6.0, 7.2, 1.6), m_stucco_warm, m_roof)
+	_roof_overhang("A_MainLintel", Vector3(38.0, 6.8, -8.0), Vector3(8.5, 1.0, 2.2), m_stucco_warm)
 
-	# Site A iconic cover: Generator & Dice & Green Box
-	_crate("SiteA_Generator", Vector3(-43.5, 1.5, -10.5), Vector3(4.2, 3.0, 4.2), m_teal)
-	_crate("SiteA_Dice1", Vector3(-32.5, 1.1, -3.5), Vector3(2.8, 2.2, 2.8), m_crate_wood)
-	_crate("SiteA_Dice2", Vector3(-32.5, 2.85, -3.5), Vector3(1.9, 1.3, 1.9), m_crate_wood)
-	_crate("SiteA_Switch", Vector3(-27.5, 1.0, -14.0), Vector3(2.4, 2.0, 1.8), m_teal)
-	_crate("SiteA_WineCrate", Vector3(-49.5, 0.9, 8.5), Vector3(2.6, 1.8, 2.6), m_crate_wood)
+	# === SITE B (WEST) DETAILS ===
+	# Elevated B Lane divider & platform along east edge of plant zone
+	MapBuilderHelper.add_box(self, "B_LaneDeck", Vector3(-26.5, 0.55, -27.5), Vector3(3.0, 1.1, 13.0), m_wood, true, GameEnums.LAYER_WORLD, 2.2, true)
+	MapBuilderHelper.add_ramp(self, "B_LaneRampS", Vector3(-26.5, 0.0, -19.5), Vector3(3.0, 1.1, 3.0), 0.0, m_wood, 2.0)
+	MapBuilderHelper.add_ramp(self, "B_LaneRampN", Vector3(-26.5, 0.0, -35.5), Vector3(3.0, 1.1, 3.0), 180.0, m_wood, 2.0)
+	# B Boat House overhang & interior cover
+	_roof_overhang("B_BoatRoof", Vector3(-47.0, 5.2, -28.0), Vector3(10.5, 0.6, 12.6), m_roof)
+	_crate("B_BoatBox", Vector3(-45.5, 0.9, -28.0), Vector3(2.4, 1.8, 2.4), m_crate_wood)
+	# B Site cover (center green/teal box + logs)
+	_crate("B_SiteCenterBox", Vector3(-34.5, 1.15, -26.5), Vector3(3.2, 2.3, 3.0), m_teal)
+	_crate("B_SiteLogs", Vector3(-22.5, 0.9, -26.5), Vector3(2.2, 1.8, 4.2), m_crate_wood)
+	_crate("B_SiteStairsBox", Vector3(-39.0, 0.95, -33.0), Vector3(2.4, 1.9, 2.0), m_crate_wood)
+	_crate("B_MainBox", Vector3(-22.5, 0.9, -11.0), Vector3(2.8, 1.8, 2.2), m_crate_wood)
 
-	# === SITE B (EAST) ===
-	_wall("B_MainPillar", Vector3(28.0, 3.5, 16.0), Vector3(4.0, 7.0, 4.0), m_stucco, m_teal)
-	_roof_overhang("B_MainLintel", Vector3(36.0, 6.6, 16.0), Vector3(16.0, 1.1, 2.4), m_stucco_warm)
+	# === MID MARKET / MID PLAZA / COURTYARD / CATWALK ===
+	_crate("Market_Crate", Vector3(-11.0, 0.95, -24.5), Vector3(2.6, 1.9, 2.2), m_crate_wood)
+	_crate("MidPlaza_Box", Vector3(3.0, 0.85, -22.5), Vector3(2.2, 1.7, 2.2), m_teal)
 
-	# B Lane raised walkway
-	MapBuilderHelper.add_box(self, "B_LaneDeck", Vector3(32.5, 0.65, 3.5), Vector3(11.0, 1.3, 6.0), m_wood, true, GameEnums.LAYER_WORLD, 2.5, true)
-	MapBuilderHelper.add_ramp(self, "B_LaneRampW", Vector3(24.5, 0.0, 3.5), Vector3(6.0, 1.3, 5.0), -90.0, m_wood, 2.0)
-	MapBuilderHelper.add_ramp(self, "B_LaneRampE", Vector3(40.5, 0.0, 3.5), Vector3(6.0, 1.3, 5.0), 90.0, m_wood, 2.0)
+	# Central Mid Courtyard landmark pillar/fountain
+	_crate("Mid_FountainBase", Vector3(-1.0, 0.65, 1.0), Vector3(4.6, 1.3, 4.6), m_trim)
+	MapBuilderHelper.add_floor_stripe(self, "Mid_FountainWater", Vector3(-1.0, 1.30, 1.0), Vector2(3.8, 3.8), Color(0.18, 0.56, 0.68), 0.78)
+	_wall("Mid_FountainSpire", Vector3(-1.0, 2.0, 1.0), Vector3(1.8, 2.6, 1.8), m_stucco, m_teal)
+	_crate("MidBottom_Box", Vector3(-7.0, 0.8, -11.5), Vector3(2.2, 1.6, 2.0), m_crate_wood)
+	_crate("MidLink_Box", Vector3(-14.5, 0.85, 6.0), Vector3(2.2, 1.7, 1.8), m_crate_wood)
 
-	# B Boat House shelter (back site)
-	_wall("B_BoatWallW", Vector3(41.0, 2.4, -18.5), Vector3(1.4, 4.8, 9.0), m_stucco_warm, null)
-	_wall("B_BoatWallS", Vector3(47.0, 2.4, -14.5), Vector3(6.0, 4.8, 1.4), m_stucco_warm, null)
-	_roof_overhang("B_BoatRoof", Vector3(46.8, 5.05, -18.5), Vector3(13.0, 0.5, 9.6), m_roof)
+	# Elevated Mid Catwalk along east side of Mid Courtyard
+	MapBuilderHelper.add_box(self, "Catwalk_Deck", Vector3(8.0, 0.6, 4.0), Vector3(4.4, 1.2, 18.0), m_stone, true, GameEnums.LAYER_WORLD, 2.5, true)
+	MapBuilderHelper.add_box(self, "Catwalk_Edge", Vector3(5.85, 1.25, 4.0), Vector3(0.22, 0.35, 18.0), m_trim, false, 0, 2.0, false)
+	MapBuilderHelper.add_ramp(self, "Catwalk_RampS", Vector3(8.0, 0.0, 15.0), Vector3(4.4, 1.2, 4.0), 0.0, m_stone, 2.2)
+	MapBuilderHelper.add_ramp(self, "Catwalk_RampN", Vector3(8.0, 0.0, -7.0), Vector3(4.4, 1.2, 4.0), 180.0, m_stone, 2.2)
+	_crate("MidCubby_Box", Vector3(15.0, 0.8, -3.5), Vector3(2.0, 1.6, 1.8), m_crate_wood)
 
-	# Site B central cover & Market entrance switch box
-	_crate("SiteB_CenterStack", Vector3(36.5, 1.2, -7.0), Vector3(3.6, 2.4, 3.6), m_teal)
-	_crate("SiteB_Logs", Vector3(26.5, 0.9, -14.0), Vector3(2.4, 1.8, 2.4), m_crate_wood)
-	_crate("SiteB_MainBox", Vector3(45.5, 1.0, 7.5), Vector3(3.0, 2.0, 2.4), m_crate_wood)
-	_crate("SiteB_StairsBox", Vector3(30.5, 1.0, -21.0), Vector3(2.6, 2.0, 2.0), m_crate_wood)
+	# === SITE A (EAST) DETAILS ===
+	# Elevated A Rafters / Heaven overlooking A Site from North
+	MapBuilderHelper.add_box(self, "A_RaftersDeck", Vector3(40.0, 1.3, -32.0), Vector3(20.0, 2.6, 8.0), m_stone, true, GameEnums.LAYER_WORLD, 2.5, true)
+	MapBuilderHelper.add_box(self, "A_RaftersRail", Vector3(40.0, 2.95, -28.2), Vector3(12.0, 0.7, 0.36), m_trim, true, GameEnums.LAYER_WORLD, 2.0, true)
+	MapBuilderHelper.add_box(self, "A_RaftersHazard", Vector3(40.0, 2.58, -28.05), Vector3(20.0, 0.16, 0.16), m_hazard, false, 0, 1.5, false)
+	MapBuilderHelper.add_ramp(self, "A_RaftersRamp", Vector3(29.0, 0.0, -32.0), Vector3(8.0, 2.6, 5.0), -90.0, m_stone, 2.5)
+	_roof_overhang("A_RaftersRoof", Vector3(40.0, 7.6, -32.0), Vector3(20.5, 0.6, 8.4), m_roof)
 
-	# === PREP-PHASE BARRIERS ===
-	var b_att_a: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_AttA", Vector3(-37.0, 3.0, 28.0), Vector3(16.0, 6.0, 0.35), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
-	var b_att_m: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_AttM", Vector3(0.0, 3.0, 28.0), Vector3(22.0, 6.0, 0.35), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
-	var b_att_b: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_AttB", Vector3(37.0, 3.0, 28.0), Vector3(16.0, 6.0, 0.35), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
-	var b_def_a: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_DefA", Vector3(-37.0, 3.0, -28.0), Vector3(16.0, 6.0, 0.35), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
-	var b_def_m: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_DefM", Vector3(0.0, 3.0, -26.0), Vector3(22.0, 6.0, 0.35), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
-	var b_def_b: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_DefB", Vector3(37.0, 3.0, -28.0), Vector3(16.0, 6.0, 0.35), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
-	spawn_barriers = [b_att_a, b_att_m, b_att_b, b_def_a, b_def_m, b_def_b]
+	# A Site iconic cover: Generator, Dice, Switch
+	_crate("SiteA_Generator", Vector3(34.5, 1.4, -20.5), Vector3(3.8, 2.8, 3.8), m_teal)
+	_crate("SiteA_Dice1", Vector3(42.5, 1.1, -18.5), Vector3(2.8, 2.2, 2.8), m_crate_wood)
+	_crate("SiteA_Dice2", Vector3(42.5, 2.85, -18.5), Vector3(1.8, 1.3, 1.8), m_crate_wood)
+	_crate("SiteA_Switch", Vector3(29.8, 1.0, -14.0), Vector3(2.2, 2.0, 1.8), m_teal)
+	_crate("SiteA_WineCrate", Vector3(48.5, 0.9, -4.0), Vector3(2.4, 1.8, 2.4), m_crate_wood)
+	_cypress_tree("Tree_ATree", Vector3(20.5, 0.0, -13.0), m_wood, m_foliage)
+	_cypress_tree("Tree_AGarden", Vector3(18.5, 0.0, -23.0), m_wood, m_foliage)
 
-	# === SITE ZONES & DECALS ===
+	# Spawn props & cypress landmarks
+	_crate("AttSpawn_Crate", Vector3(-6.0, 0.85, 39.0), Vector3(3.0, 1.7, 2.0), m_crate_wood)
+	_cypress_tree("Tree_AttW", Vector3(-20.0, 0.0, 34.0), m_wood, m_foliage)
+	_cypress_tree("Tree_AttE", Vector3(18.0, 0.0, 34.0), m_wood, m_foliage)
+	_crate("DefSpawn_Cover", Vector3(5.0, 0.85, -44.0), Vector3(3.0, 1.7, 2.0), m_teal)
+	_cypress_tree("Tree_DefW", Vector3(-1.0, 0.0, -52.0), m_wood, m_foliage)
+	_cypress_tree("Tree_DefE", Vector3(11.0, 0.0, -52.0), m_wood, m_foliage)
+
+	# === PREP-PHASE BARRIERS (6 barriers matching schematic cyan/red lines) ===
+	var b_att_b: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_BMain", Vector3(-27.0, 3.0, -4.0), Vector3(16.0, 6.0, 0.35), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
+	var b_att_ml: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_MidLink", Vector3(-20.0, 3.0, 4.0), Vector3(0.35, 6.0, 8.0), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
+	var b_att_mt: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_MidTop", Vector3(18.0, 3.0, 18.0), Vector3(0.35, 6.0, 8.0), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
+	var b_att_a: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_AMain", Vector3(27.0, 3.0, 8.0), Vector3(10.0, 6.0, 0.35), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
+	var b_def_m: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_MidPlaza", Vector3(0.0, 3.0, -18.0), Vector3(12.0, 6.0, 0.35), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
+	var b_def_t: StaticBody3D = MapBuilderHelper.add_box(self, "Barrier_ATree", Vector3(19.0, 3.0, -8.0), Vector3(6.0, 6.0, 0.35), m_barrier, true, GameEnums.LAYER_BARRIER, 2.0, false)
+	spawn_barriers = [b_att_b, b_att_ml, b_att_mt, b_att_a, b_def_m, b_def_t]
+
+	# === SITE ZONES & DECALS (B = West, A = East) ===
 	site_zones = [
-		{"name": "A", "pos": Vector3(-37.0, 0.0, -6.0), "size": Vector2(18.0, 18.0), "radius": 9.0},
-		{"name": "B", "pos": Vector3(37.0, 0.0, -6.0), "size": Vector2(18.0, 18.0), "radius": 9.0},
+		{"name": "B", "pos": Vector3(-34.0, 0.0, -27.5), "size": Vector2(16.0, 15.0), "radius": 8.5},
+		{"name": "A", "pos": Vector3(39.0, 0.0, -19.0), "size": Vector2(18.0, 16.0), "radius": 9.0},
 	]
-	MapBuilderHelper.add_site_floor_decal(self, "SITE A", Vector3(-37.0, 0.0, -6.0), Vector2(13.0, 13.0), Color(1.0, 0.36, 0.24))
-	MapBuilderHelper.add_site_floor_decal(self, "SITE B", Vector3(37.0, 0.0, -6.0), Vector2(13.0, 13.0), Color(1.0, 0.36, 0.24))
+	MapBuilderHelper.add_site_floor_decal(self, "SITE B", Vector3(-34.0, 0.0, -27.5), Vector2(12.0, 12.0), Color(1.0, 0.36, 0.24))
+	MapBuilderHelper.add_site_floor_decal(self, "SITE A", Vector3(39.0, 0.0, -19.0), Vector2(13.0, 13.0), Color(1.0, 0.36, 0.24))
 
 	# === CALLOUT SIGNS ===
-	MapBuilderHelper.add_callout_sign(self, "MID COURTYARD", Vector3(0.0, 4.8, 27.0), 0.0)
-	MapBuilderHelper.add_callout_sign(self, "SITE A →", Vector3(-37.0, 4.8, 27.0), 0.0, Color(1.0, 0.78, 0.45))
-	MapBuilderHelper.add_callout_sign(self, "← SITE B", Vector3(37.0, 4.8, 27.0), 0.0, Color(1.0, 0.78, 0.45))
-	MapBuilderHelper.add_callout_sign(self, "TOP MID", Vector3(0.0, 4.8, -25.0), 180.0)
-	MapBuilderHelper.add_callout_sign(self, "A HEAVEN", Vector3(-38.0, 5.2, -19.5), 0.0, Color(0.65, 0.92, 0.95))
-	MapBuilderHelper.add_callout_sign(self, "MARKET", Vector3(17.5, 4.2, -14.5), -90.0, Color(0.65, 0.92, 0.95))
-	MapBuilderHelper.add_callout_sign(self, "CATWALK", Vector3(-14.0, 3.8, 2.0), 90.0, Color(1.0, 0.90, 0.70))
+	MapBuilderHelper.add_callout_sign(self, "← SITE B", Vector3(-28.0, 4.6, -5.0), 0.0, Color(1.0, 0.78, 0.45))
+	MapBuilderHelper.add_callout_sign(self, "SITE A →", Vector3(27.0, 4.6, 7.0), 0.0, Color(1.0, 0.78, 0.45))
+	MapBuilderHelper.add_callout_sign(self, "MID COURTYARD", Vector3(-1.0, 4.6, 8.0), 0.0)
+	MapBuilderHelper.add_callout_sign(self, "MID PLAZA", Vector3(0.0, 4.6, -19.0), 180.0)
+	MapBuilderHelper.add_callout_sign(self, "A RAFTERS", Vector3(40.0, 5.0, -28.5), 0.0, Color(0.65, 0.92, 0.95))
+	MapBuilderHelper.add_callout_sign(self, "MARKET", Vector3(-11.0, 4.2, -19.5), 90.0, Color(0.65, 0.92, 0.95))
+	MapBuilderHelper.add_callout_sign(self, "CATWALK", Vector3(8.0, 3.8, 4.0), -90.0, Color(1.0, 0.90, 0.70))
 
 	callouts = [
-		{"name": "Attacker Spawn", "pos": Vector3(0, 0, 48)},
-		{"name": "Defender Spawn", "pos": Vector3(0, 0, -48)},
-		{"name": "A Lobby", "pos": Vector3(-36, 0, 32)},
-		{"name": "A Main", "pos": Vector3(-36, 0, 14)},
-		{"name": "Wine", "pos": Vector3(-49, 0, 10)},
-		{"name": "Site A", "pos": Vector3(-37, 0, -6)},
-		{"name": "A Heaven", "pos": Vector3(-38, 2.8, -23)},
-		{"name": "Tree", "pos": Vector3(-22, 0, -10)},
-		{"name": "Catwalk", "pos": Vector3(-14, 1.4, -4)},
-		{"name": "Mid Bottom", "pos": Vector3(0, 0, 22)},
-		{"name": "Mid Courtyard", "pos": Vector3(0, 0, 2)},
-		{"name": "Pizza", "pos": Vector3(10, 0, 0)},
-		{"name": "Top Mid", "pos": Vector3(0, 0, -22)},
-		{"name": "Market", "pos": Vector3(16, 0, -16)},
-		{"name": "B Lobby", "pos": Vector3(36, 0, 32)},
-		{"name": "B Main", "pos": Vector3(36, 0, 14)},
-		{"name": "B Lane", "pos": Vector3(33, 1.3, 3.5)},
-		{"name": "Site B", "pos": Vector3(37, 0, -6)},
-		{"name": "Boat House", "pos": Vector3(47, 0, -18)},
+		{"name": "Defender Spawn", "pos": Vector3(5, 0, -47)},
+		{"name": "Attacker Spawn", "pos": Vector3(-6, 0, 38)},
+		{"name": "B Boat House", "pos": Vector3(-47, 0, -28)},
+		{"name": "B Site", "pos": Vector3(-34, 0, -27)},
+		{"name": "B Main", "pos": Vector3(-26, 0, -11)},
+		{"name": "B Lobby", "pos": Vector3(-28, 0, 5)},
+		{"name": "Mid Market", "pos": Vector3(-11, 0, -24)},
+		{"name": "Mid Plaza", "pos": Vector3(0, 0, -23)},
+		{"name": "Mid Bottom", "pos": Vector3(-2, 0, -13)},
+		{"name": "Mid Courtyard", "pos": Vector3(-1, 0, 1)},
+		{"name": "Mid Link", "pos": Vector3(-15, 0, 4)},
+		{"name": "Mid Catwalk", "pos": Vector3(8, 1.2, 4)},
+		{"name": "Mid Cubby", "pos": Vector3(17, 0, -5)},
+		{"name": "Mid Top", "pos": Vector3(11, 0, 18)},
+		{"name": "A Window", "pos": Vector3(28, 0, -33)},
+		{"name": "A Garden", "pos": Vector3(21, 0, -23)},
+		{"name": "A Rafters", "pos": Vector3(40, 2.6, -32)},
+		{"name": "A Tree", "pos": Vector3(21, 0, -13)},
+		{"name": "A Site", "pos": Vector3(39, 0, -19)},
+		{"name": "A Main", "pos": Vector3(32, 0, -4)},
+		{"name": "A Wine", "pos": Vector3(47, 0, -4)},
+		{"name": "A Lobby", "pos": Vector3(25, 0, 16)},
 	]
 
 	var att_basis: Basis = Basis(Vector3.UP, 0.0)
 	attacker_spawns = [
-		Transform3D(att_basis, Vector3(-5.0, 0.1, 49.0)),
-		Transform3D(att_basis, Vector3(5.0, 0.1, 49.0)),
+		Transform3D(att_basis, Vector3(-11.0, 0.1, 41.0)),
+		Transform3D(att_basis, Vector3(-5.0, 0.1, 41.0)),
+		Transform3D(att_basis, Vector3(1.0, 0.1, 39.0)),
+		Transform3D(att_basis, Vector3(-16.0, 0.1, 38.0)),
 		Transform3D(att_basis, Vector3(-11.0, 0.1, 47.0)),
-		Transform3D(att_basis, Vector3(11.0, 0.1, 47.0)),
-		Transform3D(att_basis, Vector3(0.0, 0.1, 51.0)),
 	]
-	objective_spawn_pos = Vector3(0.0, 0.4, 46.5)
+	objective_spawn_pos = Vector3(-9.0, 0.4, 37.5)
 
 	var def_basis: Basis = Basis(Vector3.UP, PI)
 	defender_spawns = [
-		Transform3D(def_basis, Vector3(-5.0, 0.1, -49.0)),
-		Transform3D(def_basis, Vector3(5.0, 0.1, -49.0)),
-		Transform3D(def_basis, Vector3(-11.0, 0.1, -47.0)),
-		Transform3D(def_basis, Vector3(11.0, 0.1, -47.0)),
-		Transform3D(def_basis, Vector3(0.0, 0.1, -51.0)),
+		Transform3D(def_basis, Vector3(1.0, 0.1, -48.0)),
+		Transform3D(def_basis, Vector3(5.0, 0.1, -48.0)),
+		Transform3D(def_basis, Vector3(9.0, 0.1, -48.0)),
+		Transform3D(def_basis, Vector3(2.0, 0.1, -43.0)),
+		Transform3D(def_basis, Vector3(8.0, 0.1, -43.0)),
 	]
 
 	deathmatch_spawns = [
-		Transform3D(att_basis, Vector3(-37.0, 0.1, 32.0)),
-		Transform3D(att_basis, Vector3(37.0, 0.1, 32.0)),
-		Transform3D(def_basis, Vector3(-37.0, 0.1, -32.0)),
-		Transform3D(def_basis, Vector3(37.0, 0.1, -32.0)),
-		Transform3D(att_basis, Vector3(0.0, 0.1, 22.0)),
-		Transform3D(def_basis, Vector3(0.0, 0.1, -22.0)),
-		Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(-47.0, 0.1, -4.0)),
+		Transform3D(att_basis, Vector3(-28.0, 0.1, 5.0)),
+		Transform3D(att_basis, Vector3(25.0, 0.1, 16.0)),
+		Transform3D(def_basis, Vector3(-34.0, 0.1, -27.5)),
+		Transform3D(def_basis, Vector3(39.0, 0.1, -19.0)),
+		Transform3D(att_basis, Vector3(-1.0, 0.1, 6.0)),
+		Transform3D(def_basis, Vector3(0.0, 0.1, -23.0)),
+		Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(-47.0, 0.1, -28.0)),
 		Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(47.0, 0.1, -4.0)),
-		Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(-14.0, 1.5, -10.0)),
-		Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(8.0, 0.1, -14.0)),
+		Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(8.0, 1.3, 4.0)),
+		Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(-11.0, 0.1, -24.0)),
 	]
 
 	nav_waypoints = [
-		# Spawns & Lobbies
-		Vector3(0, 0, 48), Vector3(-36, 0, 42), Vector3(36, 0, 42),
-		Vector3(-36, 0, 24), Vector3(0, 0, 24), Vector3(36, 0, 24),
-		# Mid Piazza & Catwalk
-		Vector3(-7, 0, 10), Vector3(7, 0, 10),
-		Vector3(-14, 1.4, -4), Vector3(0, 0, -10), Vector3(9, 0, -6),
-		Vector3(0, 0, -22), Vector3(14, 0, -16),
-		# Site A & Tree
-		Vector3(-36, 0, 10), Vector3(-37, 0, -6), Vector3(-46, 0, -4),
-		Vector3(-22, 0, -10), Vector3(-24, 0, -24),
-		# Site B & Market
-		Vector3(36, 0, 12), Vector3(33, 1.3, 3.5), Vector3(37, 0, -6),
-		Vector3(46, 0, -6), Vector3(26, 0, -16), Vector3(36, 0, -24),
-		# Defender side
-		Vector3(-36, 0, -34), Vector3(0, 0, -38), Vector3(36, 0, -34), Vector3(0, 0, -48),
+		# Attacker Spawn & Lobbies
+		Vector3(-11, 0, 41), Vector3(-25, 0, 34), Vector3(-25, 0, 22),
+		Vector3(-28, 0, 5), Vector3(19, 0, 32), Vector3(25, 0, 16),
+		# Mid
+		Vector3(-15, 0, 4), Vector3(-1, 0, 6), Vector3(-2, 0, -13),
+		Vector3(0, 0, -23), Vector3(-11, 0, -24),
+		Vector3(11, 0, 18), Vector3(8, 1.2, 4), Vector3(17, 0, -5),
+		# Site B (West)
+		Vector3(-26, 0, -11), Vector3(-22, 0, -22), Vector3(-34, 0, -27),
+		Vector3(-47, 0, -28), Vector3(-20, 0, -34), Vector3(-14, 0, -42),
+		# Site A (East)
+		Vector3(27, 0, 2), Vector3(32, 0, -4), Vector3(39, 0, -19),
+		Vector3(21, 0, -13), Vector3(21, 0, -23), Vector3(28, 0, -33),
+		Vector3(40, 2.6, -32), Vector3(22, 0, -42),
+		# Defender Spawn
+		Vector3(5, 0, -47), Vector3(3, 0, -34),
 	]

@@ -36,10 +36,16 @@ func _build_map() -> void:
 	var m_barrier: Material = ProceduralTextures.get_material("barrier_shader")
 	var m_hazard: Material = ProceduralTextures.get_material("hazard_trim")
 
-	MapBuilderHelper.add_lighting(self, Vector3(-48, 36, 0))
+	MapBuilderHelper.add_lighting(self, Vector3(-46, 38, 0), "industrial")
 
 	MapBuilderHelper.add_box(self, "Floor", Vector3(0, -0.5, 0), Vector3(64, 1.0, 56), m_floor, true, GameEnums.LAYER_WORLD, 4.0, false)
 	MapBuilderHelper.add_box(self, "FloorMidStrip", Vector3(0, -0.492, 0), Vector3(12, 1.0, 56), m_floor_alt, false, GameEnums.LAYER_WORLD, 4.0, false)
+
+	# Visual-only painted lane guide stripes & site approach markings
+	MapBuilderHelper.add_floor_stripe(self, "MidLaneLine_W", Vector3(-6.05, 0.0, 0.0), Vector2(0.16, 54.0), Color(0.86, 0.72, 0.36), 0.38)
+	MapBuilderHelper.add_floor_stripe(self, "MidLaneLine_E", Vector3(6.05, 0.0, 0.0), Vector2(0.16, 54.0), Color(0.86, 0.72, 0.36), 0.38)
+	MapBuilderHelper.add_floor_stripe(self, "LeadStripe_A", Vector3(-20.0, 0.0, 8.5), Vector2(0.24, 11.0), Color(0.95, 0.42, 0.28), 0.46)
+	MapBuilderHelper.add_floor_stripe(self, "LeadStripe_B", Vector3(20.0, 0.0, 8.5), Vector2(0.24, 11.0), Color(0.95, 0.42, 0.28), 0.46)
 
 	_wall("Wall_N", Vector3(0, 3.25, -28.0), Vector3(64, 6.5, 1.0), m_wall, m_wall_trim)
 	_wall("Wall_S", Vector3(0, 3.25, 28.0), Vector3(64, 6.5, 1.0), m_wall, m_wall_trim)
@@ -57,6 +63,22 @@ func _build_map() -> void:
 
 	for bx: float in [-20.0, 0.0, 20.0]:
 		MapBuilderHelper.add_box(self, "Beam", Vector3(bx, 6.25, 0), Vector3(0.45, 0.42, 54.5), m_wall_trim, false, 0, 3.0, true)
+		for lz: float in [-14.0, 0.0, 14.0]:
+			MapBuilderHelper.add_light_fixture(self, "BayLamp", Vector3(bx, 5.95, lz), Vector3(0.68, 0.22, 2.2), 0.0, Color(1.0, 0.94, 0.80))
+
+	# Baseboard trims along perimeter & interior divider walls (visual only)
+	MapBuilderHelper.add_trim_strip(self, "Cornice_N", Vector3(0, 6.0, -27.42), Vector3(62, 0.22, 0.16), m_wall_trim)
+	MapBuilderHelper.add_trim_strip(self, "Cornice_S", Vector3(0, 6.0, 27.42), Vector3(62, 0.22, 0.16), m_wall_trim)
+	MapBuilderHelper.add_trim_strip(self, "AttDiv_W_Base", Vector3(-11.0, 0.32, 17.5), Vector3(12.06, 0.64, 1.12), m_wall_trim)
+	MapBuilderHelper.add_trim_strip(self, "AttDiv_E_Base", Vector3(11.0, 0.32, 17.5), Vector3(12.06, 0.64, 1.12), m_wall_trim)
+	MapBuilderHelper.add_trim_strip(self, "DefDiv_W_Base", Vector3(-11.0, 0.32, -17.5), Vector3(12.06, 0.64, 1.12), m_wall_trim)
+	MapBuilderHelper.add_trim_strip(self, "DefDiv_E_Base", Vector3(11.0, 0.32, -17.5), Vector3(12.06, 0.64, 1.12), m_wall_trim)
+	MapBuilderHelper.add_trim_strip(self, "MidWall_W_S_Base", Vector3(-9.5, 0.32, 9.0), Vector3(1.32, 0.64, 10.06), m_wall_trim)
+	MapBuilderHelper.add_trim_strip(self, "MidWall_W_N_Base", Vector3(-9.5, 0.32, -11.5), Vector3(1.32, 0.64, 10.06), m_wall_trim)
+	MapBuilderHelper.add_trim_strip(self, "MidWall_E_S_Base", Vector3(9.5, 0.32, 9.0), Vector3(1.32, 0.64, 10.06), m_wall_trim)
+	MapBuilderHelper.add_trim_strip(self, "MidWall_E_N_Base", Vector3(9.5, 0.32, -11.5), Vector3(1.32, 0.64, 10.06), m_wall_trim)
+	MapBuilderHelper.add_trim_strip(self, "SiteB_Pillar_Base", Vector3(21.0, 0.35, -4.0), Vector3(2.82, 0.70, 2.82), m_wall_trim)
+	MapBuilderHelper.add_trim_strip(self, "SiteB_Pillar_Band", Vector3(21.0, 3.0, -4.0), Vector3(2.74, 0.18, 2.74), m_hazard)
 
 	_wall("AttDiv_W", Vector3(-11.0, 2.5, 17.5), Vector3(12.0, 5.0, 1.0), m_wall, m_wall_trim)
 	_wall("AttDiv_E", Vector3(11.0, 2.5, 17.5), Vector3(12.0, 5.0, 1.0), m_wall, m_wall_trim)

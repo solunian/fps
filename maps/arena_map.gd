@@ -29,10 +29,21 @@ func _build_map() -> void:
 	var m_pillar: Material = ProceduralTextures.get_material("pillar")
 	var m_hazard: Material = ProceduralTextures.get_material("hazard_trim")
 
-	MapBuilderHelper.add_lighting(self, Vector3(-46, 40, 0))
+	MapBuilderHelper.add_lighting(self, Vector3(-36, 56, 0), "industrial")
 
 	MapBuilderHelper.add_box(self, "Floor", Vector3(0, -0.5, 0), Vector3(48, 1.0, 48), m_floor, true, GameEnums.LAYER_WORLD, 4.0, false)
 	MapBuilderHelper.add_box(self, "LaneFloor", Vector3(0, -0.49, -16), Vector3(34, 1.0, 12), m_lane, false, 0, 4.0, false)
+
+	# Visual-only tactical training floor markings & distance ticks
+	MapBuilderHelper.add_floor_stripe(self, "GalleryBorder_S", Vector3(0.0, 0.0, -9.95), Vector2(34.0, 0.18), Color(0.92, 0.76, 0.32), 0.52)
+	MapBuilderHelper.add_floor_stripe(self, "GalleryTick_15", Vector3(0.0, 0.0, -15.0), Vector2(32.0, 0.10), Color(0.84, 0.88, 0.94), 0.24)
+	MapBuilderHelper.add_floor_stripe(self, "GalleryTick_20", Vector3(0.0, 0.0, -20.0), Vector2(32.0, 0.10), Color(0.84, 0.88, 0.94), 0.24)
+	for lx: float in [-8.5, 0.0, 8.5]:
+		MapBuilderHelper.add_floor_stripe(self, "GalleryLaneTick", Vector3(lx, 0.0, -16.0), Vector2(0.10, 11.4), Color(0.82, 0.86, 0.92), 0.18)
+	MapBuilderHelper.add_floor_stripe(self, "CenterRing_N", Vector3(0.0, 0.0, -0.45), Vector2(4.4, 0.14), Color(0.32, 0.76, 0.94), 0.36)
+	MapBuilderHelper.add_floor_stripe(self, "CenterRing_S", Vector3(0.0, 0.0, 4.45), Vector2(4.4, 0.14), Color(0.32, 0.76, 0.94), 0.36)
+	MapBuilderHelper.add_floor_stripe(self, "CenterRing_W", Vector3(-2.15, 0.0, 2.0), Vector2(0.14, 4.9), Color(0.32, 0.76, 0.94), 0.36)
+	MapBuilderHelper.add_floor_stripe(self, "CenterRing_E", Vector3(2.15, 0.0, 2.0), Vector2(0.14, 4.9), Color(0.32, 0.76, 0.94), 0.36)
 
 	_wall("Wall_N", Vector3(0, 3.0, -24), Vector3(48, 6.0, 1.0), m_wall, m_trim)
 	_wall("Wall_S", Vector3(0, 3.0, 24), Vector3(48, 6.0, 1.0), m_wall, m_trim)
@@ -46,6 +57,8 @@ func _build_map() -> void:
 
 	_cover("CenterPillar", Vector3(0, 1.5, 2.0), Vector3(3.0, 3.0, 3.0), m_pillar)
 	MapBuilderHelper.add_wall_cap(self, "CenterCap", Vector3(0, 3.08, 2.0), Vector3(3.2, 0.16, 3.2), m_trim)
+	MapBuilderHelper.add_trim_strip(self, "CenterBase", Vector3(0, 0.28, 2.0), Vector3(3.22, 0.56, 3.22), m_trim)
+	MapBuilderHelper.add_trim_strip(self, "CenterBand", Vector3(0, 1.55, 2.0), Vector3(3.10, 0.14, 3.10), m_hazard)
 	_cover("Cover_NW", Vector3(-8.5, 0.9, -2.5), Vector3(2.2, 1.8, 2.2), m_crate)
 	_cover("Cover_NE", Vector3(8.5, 0.9, -2.5), Vector3(2.2, 1.8, 2.2), m_crate)
 	_cover("Cover_SW", Vector3(-8.5, 0.9, 8.5), Vector3(2.2, 1.8, 2.2), m_crate_att)
@@ -53,6 +66,14 @@ func _build_map() -> void:
 
 	_wall("Corridor_W", Vector3(-16.5, 2.2, 3.0), Vector3(1.0, 4.4, 14.0), m_wall, m_trim)
 	_wall("Corridor_E", Vector3(16.5, 2.2, 3.0), Vector3(1.0, 4.4, 14.0), m_wall, m_trim)
+	MapBuilderHelper.add_trim_strip(self, "Corridor_W_Base", Vector3(-16.5, 0.30, 3.0), Vector3(1.16, 0.60, 14.08), m_trim)
+	MapBuilderHelper.add_trim_strip(self, "Corridor_E_Base", Vector3(16.5, 0.30, 3.0), Vector3(1.16, 0.60, 14.08), m_trim)
+
+	# Gallery floodlight accents mounted flush to north wall (visual only)
+	for gx: float in [-12.0, -4.0, 4.0, 12.0]:
+		MapBuilderHelper.add_light_fixture(self, "GalleryLight", Vector3(gx, 5.25, -23.15), Vector3(2.2, 0.24, 0.62), 0.0, Color(1.0, 0.96, 0.86))
+	for wx: float in [-18.0, 0.0, 18.0]:
+		MapBuilderHelper.add_trim_strip(self, "WallN_Pilaster", Vector3(wx, 3.0, -23.38), Vector3(0.72, 6.0, 0.24), m_trim)
 
 	MapBuilderHelper.add_box(self, "SouthDeck", Vector3(0, 0.6, 18.5), Vector3(16.0, 1.2, 6.0), m_deck, true, GameEnums.LAYER_WORLD, 2.5, true)
 	MapBuilderHelper.add_box(self, "DeckHazard", Vector3(0, 1.12, 15.46), Vector3(16.0, 0.16, 0.12), m_hazard, false, 0, 1.2, false)

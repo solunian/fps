@@ -70,9 +70,23 @@ var _jump_buffer_timer: float = 0.0
 var _jump_was_down: bool = false
 var _land_slow_timer: float = 0.0
 var _land_dip_offset: float = 0.0
+var _land_dip_vel: float = 0.0
+var _land_pitch_kick: float = 0.0
+var _land_pitch_vel: float = 0.0
 
-# Camera bob / kick
+# Camera bob / kick / feel springs (visual-only — never mutates authoritative aim_yaw/aim_pitch!)
 var _cam_recoil_punch: Vector2 = Vector2.ZERO
+var _cam_recoil_target: Vector2 = Vector2.ZERO
+var _hit_flinch_offset: Vector3 = Vector3.ZERO # (pitch_deg, yaw_deg, roll_deg)
+var _hit_flinch_target: Vector3 = Vector3.ZERO
+var _blast_shake_intensity: float = 0.0
+var _blast_shake_timer: float = 0.0
+var _blast_shake_duration: float = 0.68
+var _blast_shake_phase: float = 0.0
+var _ads_fov_target: float = SettingsManager.LOCKED_HORIZONTAL_FOV
+var _ads_fov_current: float = SettingsManager.LOCKED_HORIZONTAL_FOV
+var _ads_fov_rate: float = 20.0
+var _speed_fov_offset: float = 0.0
 var _queued_buttons: int = 0
 var _ignore_mouse_warp_until_msec: int = 0
 var _next_weapon_scroll_msec: int = 0
@@ -181,6 +195,7 @@ func _build_hierarchy() -> void:
 	health_comp = HealthComponent.new()
 	health_comp.name = "HealthComponent"
 	add_child(health_comp)
+	health_comp.damaged.connect(_on_damaged)
 	health_comp.died.connect(_on_died)
 
 	inventory = PlayerInventory.new()
@@ -246,20 +261,23 @@ func set_spectated(active: bool) -> void:
 		camera.current = false
 	if is_spectated and camera != null and not GameState.is_dedicated_server:
 		_visual_eye_y = crouching_eye_y if is_crouched else standing_eye_y
-		_cam_recoil_punch = Vector2.ZERO
+		_reset_camera_feel_state(true)
 		if camera_pivot != null:
 			camera_pivot.position = Vector3(0.0, _visual_eye_y, 0.0)
-			camera_pivot.rotation.x = aim_pitch
-			camera_pivot.rotation.y = 0.0
+			camera_pivot.rotation = Vector3(aim_pitch, 0.0, 0.0)
 		if viewmodel != null:
 			viewmodel.set_ability_preview(equipped_ability)
 			viewmodel.set_scoped_hidden(weapon_ctrl != null and weapon_ctrl.is_scoped)
-		camera.fov = SettingsManager.fov
+		var base_fov: float = SettingsManager.LOCKED_HORIZONTAL_FOV
 		if weapon_ctrl != null and weapon_ctrl.is_ads and weapon_ctrl.current_weapon != null:
-			var zfov: float = weapon_ctrl.current_weapon.ads_fov
+			var fov_scale: float = SettingsManager.LOCKED_HORIZONTAL_FOV / 90.0
+			var zfov: float = weapon_ctrl.current_weapon.ads_fov * fov_scale
 			if weapon_ctrl.zoom_level >= 2 and weapon_ctrl.current_weapon.secondary_zoom_fov > 0.0:
-				zfov = weapon_ctrl.current_weapon.secondary_zoom_fov
-			camera.fov = zfov
+				zfov = weapon_ctrl.current_weapon.secondary_zoom_fov * fov_scale
+			base_fov = zfov
+		_ads_fov_target = base_fov
+		_ads_fov_current = base_fov
+		camera.fov = base_fov
 		_last_interp_pos = global_position
 		camera.current = true
 	_apply_local_visibility()
@@ -287,7 +305,7 @@ func respawn_at(pos: Vector3, yaw: float, keep_armor: bool = false, retain_weapo
 	aim_yaw = yaw
 	aim_pitch = 0.0
 	rotation.y = yaw
-	camera_pivot.rotation.x = 0.0
+	camera_pivot.rotation = Vector3.ZERO
 	is_crouched = false
 	locked_for_objective = false
 	slow_multiplier = 1.0
@@ -300,12 +318,13 @@ func respawn_at(pos: Vector3, yaw: float, keep_armor: bool = false, retain_weapo
 	equipped_ability = GameEnums.UtilityType.NONE
 	if viewmodel != null:
 		viewmodel.set_ability_preview(GameEnums.UtilityType.NONE)
-	_cam_recoil_punch = Vector2.ZERO
+	_reset_camera_feel_state(true)
+	if camera != null:
+		camera.fov = SettingsManager.LOCKED_HORIZONTAL_FOV
 	_coyote_timer = 0.0
 	_jump_buffer_timer = 0.0
 	_jump_was_down = false
 	_land_slow_timer = 0.0
-	_land_dip_offset = 0.0
 	_visual_eye_y = standing_eye_y
 	_prediction_visual_offset = Vector3.ZERO
 	is_replaying_prediction = false
@@ -350,11 +369,60 @@ func trigger_death_animation(impulse_dir: Vector3, move_vel: Vector3, impulse_st
 	visual.visible = true
 	visual.set_dead(true, impulse_dir, move_vel, impulse_strength, is_headshot)
 
+func _reset_camera_feel_state(reset_fov: bool = false) -> void:
+	_land_dip_offset = 0.0
+	_land_dip_vel = 0.0
+	_land_pitch_kick = 0.0
+	_land_pitch_vel = 0.0
+	_cam_recoil_punch = Vector2.ZERO
+	_cam_recoil_target = Vector2.ZERO
+	_hit_flinch_offset = Vector3.ZERO
+	_hit_flinch_target = Vector3.ZERO
+	_blast_shake_intensity = 0.0
+	_blast_shake_timer = 0.0
+	_blast_shake_phase = 0.0
+	_speed_fov_offset = 0.0
+	if _fov_tween != null and _fov_tween.is_valid():
+		_fov_tween.kill()
+		_fov_tween = null
+	if reset_fov:
+		_ads_fov_target = SettingsManager.LOCKED_HORIZONTAL_FOV
+		_ads_fov_current = SettingsManager.LOCKED_HORIZONTAL_FOV
+
+func trigger_hit_kick(damage_amount: float, hit_zone: int = GameEnums.HitZone.BODY) -> void:
+	if not _is_first_person_view() or not health_comp.is_alive:
+		return
+	var norm_dmg: float = clampf(damage_amount / 45.0, 0.22, 1.0)
+	var hs_boost: float = 1.28 if hit_zone == GameEnums.HitZone.HEAD else 1.0
+	var mag: float = norm_dmg * hs_boost
+	# Restrained tactical flinch: brief directional jolt, never whips aim off-target
+	var side_sign: float = -1.0 if randf() < 0.5 else 1.0
+	_hit_flinch_target.x = clampf(_hit_flinch_target.x - 0.55 * mag, -1.55, 1.55)
+	_hit_flinch_target.y = clampf(_hit_flinch_target.y + side_sign * randf_range(0.22, 0.45) * mag, -0.95, 0.95)
+	_hit_flinch_target.z = clampf(_hit_flinch_target.z + side_sign * 0.65 * mag, -1.35, 1.35)
+
+func trigger_blast_shake(intensity: float) -> void:
+	if not _is_first_person_view() or not health_comp.is_alive:
+		return
+	var cl: float = clampf(intensity, 0.12, 1.0)
+	if cl >= _blast_shake_intensity * 0.7 or _blast_shake_timer <= 0.0:
+		_blast_shake_intensity = maxf(_blast_shake_intensity, cl)
+		_blast_shake_duration = 0.68
+		_blast_shake_timer = _blast_shake_duration
+		_blast_shake_phase = randf() * TAU
+
+func _on_damaged(amount: float, _attacker_id: int, _weapon_id: String, hit_zone: int, fatal: bool) -> void:
+	if fatal or amount <= 0.5:
+		return
+	if _is_first_person_view():
+		trigger_hit_kick(amount, hit_zone)
+
 func _on_died(_attacker_id: int, _weapon_id: String, hit_zone: int) -> void:
 	is_spectated = false
 	heal_remaining = 0.0
 	heal_glow = 0.0
 	equipped_ability = GameEnums.UtilityType.NONE
+	_reset_camera_feel_state(false)
 	if viewmodel != null:
 		viewmodel.set_ability_preview(GameEnums.UtilityType.NONE)
 	if collision_shape != null:
@@ -409,9 +477,10 @@ func _on_weapon_fired(w: WeaponResource, origin: Vector3, dirs: PackedVector3Arr
 		if AudioManager != null:
 			var skey: String = "melee_heavy" if is_heavy_melee else w.sound_key
 			AudioManager.play_2d(skey, -2.0, randf_range(0.96, 1.04))
-		# Camera recoil kick
+		# Camera recoil kick (visual punch spring — never alters authoritative aim_yaw/aim_pitch)
 		var kick: Vector2 = w.get_recoil_kick(maxi(0, weapon_ctrl.shot_index - 1)) * w.recoil_camera_ratio
-		_cam_recoil_punch += kick
+		_cam_recoil_target.x = clampf(_cam_recoil_target.x + kick.x, -4.0, 9.5)
+		_cam_recoil_target.y = clampf(_cam_recoil_target.y + kick.y, -4.5, 4.5)
 	elif visual != null:
 		visual.trigger_fire_anim(is_heavy_melee)
 	player_fired.emit(self, w, origin, dirs, is_alt)
@@ -429,8 +498,10 @@ func _on_ads_changed(ads_active: bool, scoped_active: bool, target_fov: float) -
 	if camera != null and _is_first_person_view():
 		if _fov_tween != null and _fov_tween.is_valid():
 			_fov_tween.kill()
-		_fov_tween = create_tween()
-		_fov_tween.tween_property(camera, "fov", target_fov if ads_active else SettingsManager.LOCKED_HORIZONTAL_FOV, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			_fov_tween = null
+		_ads_fov_target = target_fov if ads_active else SettingsManager.LOCKED_HORIZONTAL_FOV
+		# Crisp fast ease for sniper scopes; silky-snappy curve for rifle/SMG ADS
+		_ads_fov_rate = 30.0 if scoped_active else (21.0 if ads_active else 18.0)
 
 func arm_mouse_warp_guard(duration_msec: int = 75) -> void:
 	_ignore_mouse_warp_until_msec = Time.get_ticks_msec() + duration_msec
@@ -809,10 +880,13 @@ func simulate_movement(inp: Dictionary, delta: float, with_audio: bool = true) -
 	if not _was_grounded and now_grounded and _prev_vel_y < -3.2:
 		_land_slow_timer = 0.19
 		if not is_replaying_prediction:
-			_land_dip_offset = clampf(absf(_prev_vel_y) * 0.015, 0.04, 0.14)
-			player_landed.emit(self, absf(_prev_vel_y))
+			var impact_spd: float = absf(_prev_vel_y)
+			# Crisp downward velocity impulse into the camera landing spring (capped & proportional)
+			_land_dip_vel = maxf(_land_dip_vel, clampf((impact_spd - 1.5) * 0.25, 0.75, 2.75))
+			_land_pitch_vel = maxf(_land_pitch_vel, clampf((impact_spd - 1.8) * 2.8, 7.5, 24.0))
+			player_landed.emit(self, impact_spd)
 			if with_audio and is_local_player:
-				AudioManager.play_2d("land", clampf(-12.0 + absf(_prev_vel_y) * 0.8, -12.0, -2.0))
+				AudioManager.play_2d("land", clampf(-12.0 + impact_spd * 0.8, -12.0, -2.0))
 	_was_grounded = now_grounded
 
 	if with_audio and now_grounded:
@@ -1051,14 +1125,27 @@ func _process(delta: float) -> void:
 	if heal_glow > 0.0:
 		heal_glow = maxf(0.0, heal_glow - delta * 0.25)
 
-	# Smooth landing camera dip recovery, visual crouch eye height & prediction error offset
+	# Smooth landing dip spring, visual crouch eye height, recoil/flinch feel & FOV breath
 	if _is_first_person_view() and camera_pivot != null:
-		var smooth_11: float = 1.0 - exp(-11.0 * delta)
-		var smooth_16: float = 1.0 - exp(-16.0 * delta)
+		var dt_feel: float = clampf(delta, 0.001, 0.033)
 		var smooth_pred: float = 1.0 - exp(-PREDICTION_SMOOTH_RATE * delta)
-		_land_dip_offset = lerpf(_land_dip_offset, 0.0, smooth_11)
+		# Crisp damped spring for weighted landing dip & subtle micro nose-nod
+		var dip_acc: float = -195.0 * _land_dip_offset - 25.0 * _land_dip_vel
+		_land_dip_vel += dip_acc * dt_feel
+		_land_dip_offset = clampf(_land_dip_offset + _land_dip_vel * dt_feel, -0.014, 0.145)
+		if absf(_land_dip_offset) < 0.0004 and absf(_land_dip_vel) < 0.005:
+			_land_dip_offset = 0.0
+			_land_dip_vel = 0.0
+		var lpitch_acc: float = -210.0 * _land_pitch_kick - 26.0 * _land_pitch_vel
+		_land_pitch_vel += lpitch_acc * dt_feel
+		_land_pitch_kick = clampf(_land_pitch_kick + _land_pitch_vel * dt_feel, -0.25, 1.45)
+		if absf(_land_pitch_kick) < 0.004 and absf(_land_pitch_vel) < 0.03:
+			_land_pitch_kick = 0.0
+			_land_pitch_vel = 0.0
+		# Asymmetric crouch eye blend (snappy tuck down, composed rise up; sim eye stays exact)
 		var target_eye: float = crouching_eye_y if is_crouched else standing_eye_y
-		_visual_eye_y = lerpf(_visual_eye_y, target_eye, smooth_16)
+		var eye_rate: float = 18.5 if target_eye < _visual_eye_y else 14.0
+		_visual_eye_y = lerpf(_visual_eye_y, target_eye, 1.0 - exp(-eye_rate * delta))
 		if is_local_player:
 			if _prediction_visual_offset.length_squared() > 0.000001:
 				_prediction_visual_offset = _prediction_visual_offset.lerp(Vector3.ZERO, smooth_pred)
@@ -1075,10 +1162,56 @@ func _process(delta: float) -> void:
 			camera_pivot.position = Vector3(local_pred_off.x, _visual_eye_y - _land_dip_offset + local_pred_off.y, local_pred_off.z)
 		else:
 			camera_pivot.position = Vector3(0.0, _visual_eye_y - _land_dip_offset, 0.0)
-		# Smooth subtle camera recoil punch display
-		_cam_recoil_punch = _cam_recoil_punch.lerp(Vector2.ZERO, smooth_11)
-		camera_pivot.rotation.x = clampf(aim_pitch + deg_to_rad(_cam_recoil_punch.x * 0.45), deg_to_rad(-89.0), deg_to_rad(89.0))
-		camera_pivot.rotation.y = deg_to_rad(_cam_recoil_punch.y * 0.35)
+		# Punch-in / smooth-recovery camera recoil spring
+		var rec_decay: float = 1.0 - exp(-12.5 * delta)
+		var rec_track: float = 1.0 - exp(-28.0 * delta)
+		_cam_recoil_target = _cam_recoil_target.lerp(Vector2.ZERO, rec_decay)
+		_cam_recoil_punch = _cam_recoil_punch.lerp(_cam_recoil_target, rec_track)
+		if _cam_recoil_target.length_squared() < 0.0001 and _cam_recoil_punch.length_squared() < 0.0001:
+			_cam_recoil_target = Vector2.ZERO
+			_cam_recoil_punch = Vector2.ZERO
+		# Restrained hit-damage micro flinch
+		var flinch_decay: float = 1.0 - exp(-13.5 * delta)
+		var flinch_track: float = 1.0 - exp(-26.0 * delta)
+		_hit_flinch_target = _hit_flinch_target.lerp(Vector3.ZERO, flinch_decay)
+		_hit_flinch_offset = _hit_flinch_offset.lerp(_hit_flinch_target, flinch_track)
+		if _hit_flinch_target.length_squared() < 0.0001 and _hit_flinch_offset.length_squared() < 0.0001:
+			_hit_flinch_target = Vector3.ZERO
+			_hit_flinch_offset = Vector3.ZERO
+		# Decaying bomb-detonation tremor (tame, crisp rumble)
+		var blast_p: float = 0.0
+		var blast_y: float = 0.0
+		var blast_r: float = 0.0
+		if _blast_shake_timer > 0.0:
+			_blast_shake_timer = maxf(0.0, _blast_shake_timer - delta)
+			_blast_shake_phase += delta * 46.0
+			var env: float = pow(_blast_shake_timer / maxf(0.05, _blast_shake_duration), 1.85) * _blast_shake_intensity
+			blast_p = sin(_blast_shake_phase * 1.07) * 1.55 * env
+			blast_y = cos(_blast_shake_phase * 0.89 + 1.1) * 1.15 * env
+			blast_r = sin(_blast_shake_phase * 0.73 + 2.3) * 0.95 * env
+			if _blast_shake_timer <= 0.0:
+				_blast_shake_intensity = 0.0
+		var pitch_extra: float = _cam_recoil_punch.x * 0.45 - _land_pitch_kick + _hit_flinch_offset.x + blast_p
+		var yaw_extra: float = _cam_recoil_punch.y * 0.35 + _hit_flinch_offset.y + blast_y
+		var roll_extra: float = clampf(_cam_recoil_punch.y * 0.14 + _hit_flinch_offset.z + blast_r, -2.2, 2.2)
+		camera_pivot.rotation.x = clampf(aim_pitch + deg_to_rad(pitch_extra), deg_to_rad(-89.0), deg_to_rad(89.0))
+		camera_pivot.rotation.y = deg_to_rad(yaw_extra)
+		camera_pivot.rotation.z = deg_to_rad(roll_extra)
+		# Crisp ADS FOV curve + very tame run speed breath (~1.25° max above locked 103° base!)
+		if camera != null:
+			var is_ads_now: bool = (weapon_ctrl != null and weapon_ctrl.is_ads)
+			var hspd_fov: float = Vector2(velocity.x, velocity.z).length()
+			var target_breath: float = 0.0
+			if not is_ads_now and health_comp.is_alive and hspd_fov > 3.1:
+				var run_frac: float = clampf((hspd_fov - 3.1) / maxf(0.5, max_run_speed - 3.1), 0.0, 1.0)
+				target_breath = run_frac * 1.25
+			_speed_fov_offset = lerpf(_speed_fov_offset, target_breath, 1.0 - exp(-6.5 * delta))
+			if absf(_speed_fov_offset) < 0.004 and target_breath == 0.0:
+				_speed_fov_offset = 0.0
+			_ads_fov_current = lerpf(_ads_fov_current, _ads_fov_target, 1.0 - exp(-_ads_fov_rate * delta))
+			if absf(_ads_fov_current - _ads_fov_target) < 0.02:
+				_ads_fov_current = _ads_fov_target
+			camera.fov = _ads_fov_current + _speed_fov_offset
 		if viewmodel != null:
 			var vel_for_vm: Vector3 = velocity
 			if not is_local_player and not is_server_sim:

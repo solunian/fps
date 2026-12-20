@@ -12,15 +12,21 @@ var _hp: float = 100.0
 var _respawn_timer: float = 0.0
 var _alive: bool = true
 var _mesh_root: Node3D
+var _body_mi: MeshInstance3D
+var _head_mi: MeshInstance3D
 var _head_area: Area3D
 var _body_area: Area3D
 var _hp_label: Label3D
 var _anim_tw: Tween = null
+var _flash_tw: Tween = null
+var _body_inst_mat: StandardMaterial3D = null
+var _head_inst_mat: StandardMaterial3D = null
 
-static var _body_mat: StandardMaterial3D = null
-static var _head_mat: StandardMaterial3D = null
+static var _body_tex: ImageTexture = null
 static var _steel_mat: StandardMaterial3D = null
-static var _ring_mat: StandardMaterial3D = null
+static var _dark_metal_mat: StandardMaterial3D = null
+static var _base_body_col: Color = Color(0.84, 0.25, 0.22)
+static var _base_head_col: Color = Color(0.95, 0.78, 0.22)
 
 func setup(pos: Vector3, moving: bool, m_range: float = 4.0, phase_offset: float = 0.0) -> void:
 	_origin = pos
@@ -30,95 +36,178 @@ func setup(pos: Vector3, moving: bool, m_range: float = 4.0, phase_offset: float
 	_phase = phase_offset
 	_build()
 
-func _ensure_mats() -> void:
-	if _body_mat != null:
+static func _ensure_shared_assets() -> void:
+	if _steel_mat != null:
 		return
-	_body_mat = MapBuilderHelper.make_mat(Color(0.86, 0.27, 0.23), 0.50, 0.12)
-	_head_mat = MapBuilderHelper.make_mat(Color(0.98, 0.80, 0.22), 0.36, 0.22)
-	_steel_mat = MapBuilderHelper.make_mat(Color(0.20, 0.24, 0.29), 0.42, 0.55)
-	_ring_mat = MapBuilderHelper.make_mat(Color(0.95, 0.94, 0.90), 0.55, 0.05)
+	_steel_mat = MapBuilderHelper.make_mat(Color(0.20, 0.24, 0.30), 0.38, 0.62)
+	_dark_metal_mat = MapBuilderHelper.make_mat(Color(0.11, 0.13, 0.17), 0.48, 0.45)
+
+	if DisplayServer.get_name() == "headless":
+		return
+	# Crisp procedural concentric tactical scoring target texture
+	var w: int = 128
+	var h: int = 224
+	var bytes: PackedByteArray = PackedByteArray()
+	bytes.resize(w * h * 4)
+	var cx: float = (float(w) - 1.0) * 0.5
+	var cy: float = float(h) * 0.42
+	var idx: int = 0
+	for y: int in range(h):
+		for x: int in range(w):
+			var dx: float = (float(x) - cx) / (float(w) * 0.5)
+			var dy: float = (float(y) - cy) / (float(w) * 0.5)
+			var r: float = sqrt(dx * dx + dy * dy)
+			var edge_x: int = mini(x, w - 1 - x)
+			var edge_y: int = mini(y, h - 1 - y)
+			var border: bool = edge_x < 6 or edge_y < 6
+			var inner_border: bool = (edge_x == 10 or edge_x == 11 or edge_y == 10 or edge_y == 11) and edge_x >= 10 and edge_y >= 10
+			var col: Color = Color(0.84, 0.26, 0.22)
+			if border:
+				col = Color(0.15, 0.18, 0.22)
+			elif inner_border:
+				col = Color(0.92, 0.90, 0.85)
+			elif r < 0.17:
+				col = Color(0.14, 0.17, 0.21)
+			elif r < 0.34:
+				col = Color(0.95, 0.94, 0.90)
+			elif r < 0.44:
+				col = Color(0.18, 0.22, 0.27)
+			elif r < 0.62:
+				col = Color(0.95, 0.94, 0.90)
+			elif r < 0.68:
+				col = Color(0.60, 0.17, 0.15)
+			# Crisp crosshair scoring ticks
+			if not border and ((absf(float(x) - cx) < 1.5 and r > 0.20 and r < 0.78) or (absf(float(y) - cy) < 1.5 and r > 0.20 and r < 0.78)):
+				col = col.lerp(Color(0.12, 0.15, 0.19), 0.38)
+			bytes[idx] = int(col.r * 255.0)
+			bytes[idx + 1] = int(col.g * 255.0)
+			bytes[idx + 2] = int(col.b * 255.0)
+			bytes[idx + 3] = 255
+			idx += 4
+	var img: Image = Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, bytes)
+	img.generate_mipmaps()
+	_body_tex = ImageTexture.create_from_image(img)
 
 func _build() -> void:
-	_ensure_mats()
+	_ensure_shared_assets()
 	_mesh_root = Node3D.new()
 	add_child(_mesh_root)
 
+	# Per-target lightweight materials so hit flash never flashes neighboring targets
+	_body_inst_mat = StandardMaterial3D.new()
+	_body_inst_mat.roughness = 0.56
+	_body_inst_mat.metallic = 0.08
+	if _body_tex != null:
+		_body_inst_mat.albedo_texture = _body_tex
+		_body_inst_mat.albedo_color = Color.WHITE
+		_body_inst_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	else:
+		_body_inst_mat.albedo_color = _base_body_col
+
+	_head_inst_mat = StandardMaterial3D.new()
+	_head_inst_mat.albedo_color = _base_head_col
+	_head_inst_mat.roughness = 0.34
+	_head_inst_mat.metallic = 0.24
+
+	# Weighted base plate + side gussets + optional rail sled for moving targets
 	var base: MeshInstance3D = MeshInstance3D.new()
 	var base_m: BoxMesh = BoxMesh.new()
-	base_m.size = Vector3(0.46, 0.08, 0.30)
+	base_m.size = Vector3(0.50, 0.075, 0.34)
 	base.mesh = base_m
-	base.position = Vector3(0.0, 0.04, 0.0)
-	base.material_override = _steel_mat
+	base.position = Vector3(0.0, 0.038, 0.0)
+	base.material_override = _dark_metal_mat
 	_mesh_root.add_child(base)
+
+	var flange: MeshInstance3D = MeshInstance3D.new()
+	var fm: BoxMesh = BoxMesh.new()
+	fm.size = Vector3(0.24, 0.055, 0.20)
+	flange.mesh = fm
+	flange.position = Vector3(0.0, 0.09, 0.0)
+	flange.material_override = _steel_mat
+	_mesh_root.add_child(flange)
+
+	if is_moving:
+		for sx: float in [-0.18, 0.18]:
+			var roller: MeshInstance3D = MeshInstance3D.new()
+			var rm: CylinderMesh = CylinderMesh.new()
+			rm.top_radius = 0.042
+			rm.bottom_radius = 0.042
+			rm.height = 0.36
+			rm.radial_segments = 8
+			roller.mesh = rm
+			roller.rotation_degrees = Vector3(90, 0, 0)
+			roller.position = Vector3(sx, 0.045, 0.0)
+			roller.material_override = _steel_mat
+			roller.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_mesh_root.add_child(roller)
 
 	var stand: MeshInstance3D = MeshInstance3D.new()
 	var sm: CylinderMesh = CylinderMesh.new()
-	sm.top_radius = 0.055
-	sm.bottom_radius = 0.075
-	sm.height = 0.42
-	sm.radial_segments = 8
+	sm.top_radius = 0.048
+	sm.bottom_radius = 0.068
+	sm.height = 0.40
+	sm.radial_segments = 10
 	stand.mesh = sm
-	stand.position = Vector3(0.0, 0.25, 0.0)
+	stand.position = Vector3(0.0, 0.28, 0.0)
 	stand.material_override = _steel_mat
 	_mesh_root.add_child(stand)
 
-	var body_mi: MeshInstance3D = MeshInstance3D.new()
+	# Dark-steel torso housing frame + exact [0,1] UV front/back scoring faceplates
+	_body_mi = MeshInstance3D.new()
 	var bm: BoxMesh = BoxMesh.new()
-	bm.size = Vector3(0.54, 0.98, 0.10)
-	body_mi.mesh = bm
-	body_mi.position = Vector3(0.0, 0.92, 0.0)
-	body_mi.material_override = _body_mat
-	_mesh_root.add_child(body_mi)
+	bm.size = Vector3(0.55, 0.99, 0.092)
+	_body_mi.mesh = bm
+	_body_mi.position = Vector3(0.0, 0.92, 0.0)
+	_body_mi.material_override = _dark_metal_mat
+	_mesh_root.add_child(_body_mi)
 
-	var bull: MeshInstance3D = MeshInstance3D.new()
-	var bull_m: CylinderMesh = CylinderMesh.new()
-	bull_m.top_radius = 0.14
-	bull_m.bottom_radius = 0.14
-	bull_m.height = 0.115
-	bull_m.radial_segments = 14
-	bull.mesh = bull_m
-	bull.rotation_degrees = Vector3(90, 0, 0)
-	bull.position = Vector3(0.0, 1.02, 0.0)
-	bull.material_override = _ring_mat
-	bull.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_mesh_root.add_child(bull)
+	for face_z: float in [0.050, -0.050]:
+		var plate: MeshInstance3D = MeshInstance3D.new()
+		var qm: QuadMesh = QuadMesh.new()
+		qm.size = Vector2(0.50, 0.94)
+		plate.mesh = qm
+		plate.position = Vector3(0.0, 0.92, face_z)
+		if face_z < 0.0:
+			plate.rotation_degrees = Vector3(0.0, 180.0, 0.0)
+		plate.material_override = _body_inst_mat
+		plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_mesh_root.add_child(plate)
 
-	var core: MeshInstance3D = MeshInstance3D.new()
-	var core_m: CylinderMesh = CylinderMesh.new()
-	core_m.top_radius = 0.055
-	core_m.bottom_radius = 0.055
-	core_m.height = 0.125
-	core_m.radial_segments = 10
-	core.mesh = core_m
-	core.rotation_degrees = Vector3(90, 0, 0)
-	core.position = Vector3(0.0, 1.02, 0.0)
-	core.material_override = _steel_mat
-	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_mesh_root.add_child(core)
-
+	# Neck bracket collar
 	var neck: MeshInstance3D = MeshInstance3D.new()
 	var nm: CylinderMesh = CylinderMesh.new()
-	nm.top_radius = 0.05
-	nm.bottom_radius = 0.06
+	nm.top_radius = 0.046
+	nm.bottom_radius = 0.058
 	nm.height = 0.16
-	nm.radial_segments = 8
+	nm.radial_segments = 10
 	neck.mesh = nm
 	neck.position = Vector3(0.0, 1.44, 0.0)
 	neck.material_override = _steel_mat
 	_mesh_root.add_child(neck)
 
-	var head_mi: MeshInstance3D = MeshInstance3D.new()
+	# Sculpted high-vis head target + crisp dark visor aiming band
+	_head_mi = MeshInstance3D.new()
 	var hm: SphereMesh = SphereMesh.new()
 	hm.radius = 0.19
 	hm.height = 0.38
-	hm.radial_segments = 12
-	hm.rings = 8
-	head_mi.mesh = hm
-	head_mi.position = Vector3(0.0, 1.62, 0.0)
-	head_mi.scale = Vector3(0.92, 1.05, 0.85)
-	head_mi.material_override = _head_mat
-	_mesh_root.add_child(head_mi)
+	hm.radial_segments = 14
+	hm.rings = 10
+	_head_mi.mesh = hm
+	_head_mi.position = Vector3(0.0, 1.62, 0.0)
+	_head_mi.scale = Vector3(0.92, 1.05, 0.85)
+	_head_mi.material_override = _head_inst_mat
+	_mesh_root.add_child(_head_mi)
 
+	var visor_band: MeshInstance3D = MeshInstance3D.new()
+	var vbm: BoxMesh = BoxMesh.new()
+	vbm.size = Vector3(0.27, 0.045, 0.34)
+	visor_band.mesh = vbm
+	visor_band.position = Vector3(0.0, 1.63, 0.0)
+	visor_band.material_override = _dark_metal_mat
+	visor_band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mesh_root.add_child(visor_band)
+
+	# Hitboxes — EXACT invariant sizes & positions preserved!
 	_body_area = Area3D.new()
 	_body_area.collision_layer = GameEnums.LAYER_HITBOX
 	_body_area.collision_mask = 0
@@ -149,13 +238,14 @@ func _build() -> void:
 
 	if DisplayServer.get_name() != "headless":
 		_hp_label = Label3D.new()
-		_hp_label.position = Vector3(0.0, 2.05, 0.0)
-		_hp_label.font_size = 38
-		_hp_label.pixel_size = 0.01
+		_hp_label.position = Vector3(0.0, 1.98, 0.0)
+		_hp_label.font_size = 28
+		_hp_label.pixel_size = 0.0085
 		_hp_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		_hp_label.text = "100"
-		_hp_label.modulate = Color(0.95, 0.94, 0.91)
-		_hp_label.outline_size = 6
+		_hp_label.modulate = Color(0.95, 0.94, 0.90)
+		_hp_label.outline_size = 7
+		_hp_label.outline_modulate = Color(0.05, 0.07, 0.10, 0.92)
 		add_child(_hp_label)
 
 func _kill_tw() -> void:
@@ -163,14 +253,38 @@ func _kill_tw() -> void:
 		_anim_tw.kill()
 		_anim_tw = null
 
+func _trigger_hit_flash(is_head: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if _flash_tw != null and _flash_tw.is_valid():
+		_flash_tw.kill()
+		_flash_tw = null
+	var target_mat: StandardMaterial3D = _head_inst_mat if is_head else _body_inst_mat
+	var rest_col: Color = _base_head_col if is_head else (Color.WHITE if _body_tex != null else _base_body_col)
+	if target_mat == null:
+		return
+	target_mat.emission_enabled = true
+	target_mat.emission = Color(1.0, 0.90, 0.55) if is_head else Color(1.0, 0.58, 0.44)
+	target_mat.emission_energy_multiplier = 0.85 if is_head else 0.55
+	target_mat.albedo_color = rest_col.lightened(0.28)
+	_flash_tw = create_tween().set_parallel(true)
+	_flash_tw.tween_property(target_mat, "emission_energy_multiplier", 0.0, 0.13).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_flash_tw.tween_property(target_mat, "albedo_color", rest_col, 0.15).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_flash_tw.chain().tween_callback(func() -> void:
+		if target_mat != null:
+			target_mat.emission_enabled = false
+	)
+
 func apply_target_hit(amount: float, hit_zone: int) -> bool:
 	if not _alive:
 		return false
 	_hp = maxf(0.0, _hp - amount)
 	var killed: bool = _hp <= 0.0
+	var is_head: bool = (hit_zone == GameEnums.HitZone.HEAD)
 	if _hp_label != null:
 		_hp_label.text = "%d" % int(roundf(_hp)) if not killed else "DOWN"
-		_hp_label.modulate = Color(1.0, 0.85, 0.25) if hit_zone == GameEnums.HitZone.HEAD else Color(1.0, 0.42, 0.34)
+		_hp_label.modulate = Color(1.0, 0.86, 0.30) if is_head else Color(1.0, 0.46, 0.36)
+	_trigger_hit_flash(is_head)
 	_kill_tw()
 	if killed:
 		_alive = false
@@ -178,11 +292,11 @@ func apply_target_hit(amount: float, hit_zone: int) -> bool:
 		_body_area.monitorable = false
 		_head_area.monitorable = false
 		_anim_tw = create_tween()
-		_anim_tw.tween_property(_mesh_root, "rotation_degrees:x", -88.0, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		_anim_tw.tween_property(_mesh_root, "rotation_degrees:x", -88.0, 0.17).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	else:
-		_mesh_root.rotation_degrees.x = -12.0 if hit_zone == GameEnums.HitZone.HEAD else -7.0
+		_mesh_root.rotation_degrees.x = -11.0 if is_head else -6.5
 		_anim_tw = create_tween()
-		_anim_tw.tween_property(_mesh_root, "rotation_degrees:x", 0.0, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_anim_tw.tween_property(_mesh_root, "rotation_degrees:x", 0.0, 0.20).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	target_hit.emit(amount, hit_zone, killed)
 	return killed
 
@@ -196,10 +310,10 @@ func _physics_process(delta: float) -> void:
 			_head_area.monitorable = true
 			_kill_tw()
 			_anim_tw = create_tween()
-			_anim_tw.tween_property(_mesh_root, "rotation_degrees:x", 0.0, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			_anim_tw.tween_property(_mesh_root, "rotation_degrees:x", 0.0, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 			if _hp_label != null:
 				_hp_label.text = "100"
-				_hp_label.modulate = Color(0.95, 0.94, 0.91)
+				_hp_label.modulate = Color(0.95, 0.94, 0.90)
 		return
 	if is_moving and GameState.practice_target_move:
 		_phase += delta * move_speed

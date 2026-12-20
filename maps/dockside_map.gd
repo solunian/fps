@@ -28,10 +28,28 @@ func _build_map() -> void:
 	var m_hazard: Material = ProceduralTextures.get_material("hazard_trim")
 	var m_barrier: Material = ProceduralTextures.get_material("barrier_shader")
 
-	MapBuilderHelper.add_lighting(self, Vector3(-50, 32, 0))
+	MapBuilderHelper.add_lighting(self, Vector3(-48, 34, 0), "coastal")
 
 	# Compact 38x30 industrial container yard
 	MapBuilderHelper.add_box(self, "Floor", Vector3(0, -0.5, 0), Vector3(38, 1.0, 30), m_floor, true, GameEnums.LAYER_WORLD, 4.0, false)
+
+	# Visual-only harbor asphalt parking bay & lane markings
+	MapBuilderHelper.add_floor_stripe(self, "AisleCenter", Vector3(0.0, 0.0, 0.0), Vector2(0.16, 26.0), Color(0.88, 0.82, 0.56), 0.34)
+	MapBuilderHelper.add_floor_stripe(self, "BayLine_SW", Vector3(-10.5, 0.0, 8.75), Vector2(6.8, 0.14), Color(0.92, 0.72, 0.24), 0.42)
+	MapBuilderHelper.add_floor_stripe(self, "BayLine_SE", Vector3(10.5, 0.0, 8.75), Vector2(6.8, 0.14), Color(0.92, 0.72, 0.24), 0.42)
+	MapBuilderHelper.add_floor_stripe(self, "BayLine_NW", Vector3(-10.5, 0.0, -8.75), Vector2(6.8, 0.14), Color(0.92, 0.72, 0.24), 0.42)
+	MapBuilderHelper.add_floor_stripe(self, "BayLine_NE", Vector3(10.5, 0.0, -8.75), Vector2(6.8, 0.14), Color(0.92, 0.72, 0.24), 0.42)
+	MapBuilderHelper.add_floor_stripe(self, "RampCue_W", Vector3(-10.9, 0.0, 0.0), Vector2(0.18, 5.2), Color(0.94, 0.74, 0.24), 0.48)
+	MapBuilderHelper.add_floor_stripe(self, "RampCue_E", Vector3(10.9, 0.0, 0.0), Vector2(0.18, 5.2), Color(0.94, 0.74, 0.24), 0.48)
+
+	# Perimeter harbor floodlight brackets & baseboard trim (visual only)
+	for lx: float in [-11.0, 0.0, 11.0]:
+		MapBuilderHelper.add_light_fixture(self, "DockLamp_N", Vector3(lx, 5.25, -14.22), Vector3(1.8, 0.24, 0.56), 0.0, Color(0.98, 0.95, 0.86))
+		MapBuilderHelper.add_light_fixture(self, "DockLamp_S", Vector3(lx, 5.25, 14.22), Vector3(1.8, 0.24, 0.56), 0.0, Color(0.98, 0.95, 0.86))
+	MapBuilderHelper.add_trim_strip(self, "DockBase_N", Vector3(0, 0.34, -14.42), Vector3(36.8, 0.68, 0.18), m_trim)
+	MapBuilderHelper.add_trim_strip(self, "DockBase_S", Vector3(0, 0.34, 14.42), Vector3(36.8, 0.68, 0.18), m_trim)
+	MapBuilderHelper.add_trim_strip(self, "DockBase_W", Vector3(-18.42, 0.34, 0), Vector3(0.18, 0.68, 28.8), m_trim)
+	MapBuilderHelper.add_trim_strip(self, "DockBase_E", Vector3(18.42, 0.34, 0), Vector3(0.18, 0.68, 28.8), m_trim)
 
 	_wall("Wall_N", Vector3(0, 3.0, -15.0), Vector3(38, 6.0, 1.0), m_wall, m_trim)
 	_wall("Wall_S", Vector3(0, 3.0, 15.0), Vector3(38, 6.0, 1.0), m_wall, m_trim)

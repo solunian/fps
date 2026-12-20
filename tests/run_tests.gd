@@ -390,7 +390,7 @@ func _test_maps() -> void:
 	_check(asc.world_bounds.size.x >= 100.0 and asc.world_bounds.size.y >= 110.0, "Ascent has Valorant-scale playable footprint")
 	_check(asc.attacker_spawns.size() >= 5 and asc.defender_spawns.size() >= 5, "Ascent supports 5v5 spawns")
 	_check(asc.site_zones.size() == 2 and asc.spawn_barriers.size() == 6, "Ascent has 2 sites and 6 prep barriers")
-	_check(asc.is_in_site(Vector3(-37, 0, -6)) == "A" and asc.is_in_site(Vector3(37, 0, -6)) == "B", "Ascent site zone detection matches coordinates")
+	_check(asc.is_in_site(Vector3(-34, 0, -27.5)) == "B" and asc.is_in_site(Vector3(39, 0, -19)) == "A", "Ascent site zone detection matches coordinates")
 	_check(asc.nav_waypoints.size() >= 20 and asc.callouts.size() >= 10, "Ascent has full nav waypoints and callouts")
 	asc.set_barriers_active(false)
 	_check(asc.spawn_barriers[0].collision_layer == 0, "Ascent deactivating barriers clears collision")
