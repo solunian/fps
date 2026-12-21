@@ -140,6 +140,7 @@ func _ready() -> void:
 	_sync_input_and_mouse()
 
 func _exit_tree() -> void:
+	Input.use_accumulated_input = true
 	if AudioServer.get_bus_count() > 0:
 		var keep_muted: bool = SettingsManager != null and SettingsManager.master_volume <= 0.001
 		AudioServer.set_bus_mute(0, keep_muted)
@@ -557,6 +558,7 @@ func _set_mouse_captured(captured: bool) -> void:
 	var target_mode: Input.MouseMode = Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE
 	if Input.get_mouse_mode() != target_mode:
 		Input.set_mouse_mode(target_mode)
+		Input.use_accumulated_input = not captured
 		if captured:
 			var lp: PlayerController = _get_local_player()
 			if lp != null:

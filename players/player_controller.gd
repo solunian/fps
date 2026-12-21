@@ -547,11 +547,11 @@ func _input(event: InputEvent) -> void:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
 		if Time.get_ticks_msec() < _ignore_mouse_warp_until_msec:
 			return
-		var rel: Vector2 = mm.relative
+		var rel: Vector2 = mm.screen_relative
 		if not is_finite(rel.x) or not is_finite(rel.y):
 			return
-		# Guard against OS cursor-recapture synthetic jumps
-		if rel.length() > 350.0:
+		# Guard against unguarded OS cursor-recapture synthetic jumps
+		if rel.length() > 2500.0:
 			return
 		var sens: float = SettingsManager.get_mouse_look_radians_per_count()
 		if weapon_ctrl != null and weapon_ctrl.is_ads:
