@@ -2,7 +2,6 @@ class_name CrosshairUI
 extends Control
 
 const HM_DUR_BODY: float = 0.145
-const HM_DUR_HEAD: float = 0.185
 
 var movement_error_deg: float = 0.0
 var firing_error_deg: float = 0.0
@@ -12,7 +11,6 @@ var zoom_level: int = 0
 var is_preview: bool = false
 var _hitmarker_timer: float = 0.0
 var _hitmarker_dur: float = HM_DUR_BODY
-var _hitmarker_head: bool = false
 
 static var _scope_vignette_tex: ImageTexture = null
 
@@ -23,8 +21,11 @@ func _ready() -> void:
 	queue_redraw()
 
 func trigger_hitmarker(is_headshot: bool) -> void:
-	_hitmarker_head = is_headshot
-	_hitmarker_dur = HM_DUR_HEAD if is_headshot else HM_DUR_BODY
+	if is_headshot:
+		_hitmarker_timer = 0.0
+		queue_redraw()
+		return
+	_hitmarker_dur = HM_DUR_BODY
 	_hitmarker_timer = _hitmarker_dur
 	queue_redraw()
 
@@ -212,10 +213,10 @@ func _draw_hitmarker(center: Vector2) -> void:
 	var pop_e: float = 1.0 - pow(1.0 - minf(1.0, elapsed_t * 3.0), 3.0)
 	var fade: float = pow(t_rem, 1.15)
 
-	var d1: float = lerpf(4.2, 6.2 if _hitmarker_head else 5.4, pop_e)
-	var d2: float = lerpf(10.0, 15.0 if _hitmarker_head else 12.2, pop_e)
-	var w_core: float = 2.2 if _hitmarker_head else 1.7
-	var hm_col: Color = Color(1.0, 0.30, 0.28, fade * 0.98) if _hitmarker_head else Color(0.96, 0.97, 0.98, fade * 0.88)
+	var d1: float = lerpf(4.2, 5.4, pop_e)
+	var d2: float = lerpf(10.0, 12.2, pop_e)
+	var w_core: float = 1.7
+	var hm_col: Color = Color(0.96, 0.97, 0.98, fade * 0.88)
 	var sh_col: Color = Color(0.0, 0.0, 0.0, fade * 0.45)
 
 	for sx: float in [-1.0, 1.0]:
@@ -224,6 +225,3 @@ func _draw_hitmarker(center: Vector2) -> void:
 			var p2: Vector2 = center + Vector2(sx * d2, sy * d2)
 			draw_line(p1, p2, sh_col, w_core + 1.6, true)
 			draw_line(p1, p2, hm_col, w_core, true)
-			if _hitmarker_head and t_rem > 0.55:
-				var tip: Vector2 = p1.lerp(p2, 0.32)
-				draw_line(p1, tip, Color(1.0, 0.94, 0.90, fade * 0.80), w_core * 0.65, true)

@@ -9,23 +9,39 @@ enum LoadStage {
 	INIT,
 	TEXTURES,
 	WEAPONS,
+	GAME_AUDIO,
 	FX,
 	SCENE_LOAD,
 	WAIT_WORLD,
 	PREBUILD_VM,
 	GPU_WARMUP,
+	MENU_INIT,
+	MENU_TEXTURES,
+	MENU_MUSIC,
+	MENU_BUILD,
+	MENU_WARMUP,
 	DONE,
 }
 
 var is_loading: bool = false
+var menu_preloaded: bool = false
 
 var _stage: int = LoadStage.IDLE
 var _target_scene: String = ""
 var _tex_idx: int = 0
 var _wpn_idx: int = 0
+var _gun_idx: int = 0
+var _gun_keys: Array[String] = []
+var _menu_tex_idx: int = 0
+var _menu_tex_paths: Array[String] = []
+var _menu_music_idx: int = 0
+var _menu_music_keys: Array[String] = []
+var _menu_build_cb: Callable = Callable()
+var _menu_warmup_frames: int = 0
 var _weapons_list: Array[WeaponResource] = []
 var _warmup_frames: int = 0
 var _assets_preloaded_once: bool = false
+var _game_audio_preloaded_once: bool = false
 var _threaded_started: bool = false
 var _target_progress: float = 0.0
 var _display_progress: float = 0.0
@@ -43,8 +59,10 @@ var _accent_bar: ColorRect
 var _fade_tween: Tween
 
 const WARMUP_FRAME_COUNT: int = 3
+const MENU_WARMUP_FRAME_COUNT: int = 2
 const TEX_PER_FRAME: int = 2
 const WEAPONS_PER_FRAME: int = 4
+const GUN_AUDIO_PER_FRAME: int = 3
 
 class FrameDecor extends Control:
 	func _ready() -> void:
@@ -202,6 +220,46 @@ void fragment() {
 
 	dock_vb.add_child(_bar_track)
 
+func preload_main_menu(on_ready_to_build: Callable, banner_paths: Array[String]) -> void:
+	if DisplayServer.get_name() == "headless" or GameState.is_dedicated_server or menu_preloaded:
+		menu_preloaded = true
+		if on_ready_to_build.is_valid():
+			on_ready_to_build.call()
+		return
+	if is_loading and (_stage == LoadStage.MENU_INIT or _stage == LoadStage.MENU_TEXTURES or _stage == LoadStage.MENU_MUSIC or _stage == LoadStage.MENU_BUILD or _stage == LoadStage.MENU_WARMUP):
+		return
+	if _root == null:
+		_build_ui()
+	if _fade_tween != null and _fade_tween.is_valid():
+		_fade_tween.kill()
+		_fade_tween = null
+
+	is_loading = true
+	_target_scene = ""
+	_stage = LoadStage.MENU_INIT
+	_menu_build_cb = on_ready_to_build
+	_menu_tex_paths = banner_paths.duplicate()
+	_menu_tex_idx = 0
+	_menu_music_keys = AudioManager.get_menu_music_keys() if AudioManager != null else []
+	_menu_music_idx = 0
+	_menu_warmup_frames = MENU_WARMUP_FRAME_COUNT
+	_target_progress = 0.04
+	_display_progress = 0.04
+
+	if _mode_badge_lbl != null:
+		_mode_badge_lbl.text = "TACTICAL ARENA"
+	if _title_lbl != null:
+		_title_lbl.text = "FPS"
+	if _subtitle_lbl != null:
+		_subtitle_lbl.text = "CACHING MENU ASSETS"
+	_set_status("Preparing interface...", 0.04)
+
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	_root.modulate.a = 1.0
+	visible = true
+	set_process(true)
+
 func load_scene(scene_path: String) -> void:
 	if DisplayServer.get_name() == "headless" or GameState.is_dedicated_server:
 		get_tree().change_scene_to_file(scene_path)
@@ -268,6 +326,8 @@ func _process(delta: float) -> void:
 			_step_textures()
 		LoadStage.WEAPONS:
 			_step_weapons()
+		LoadStage.GAME_AUDIO:
+			_step_game_audio()
 		LoadStage.FX:
 			_step_fx()
 		LoadStage.SCENE_LOAD:
@@ -278,8 +338,74 @@ func _process(delta: float) -> void:
 			_step_prebuild_vm()
 		LoadStage.GPU_WARMUP:
 			_step_gpu_warmup()
+		LoadStage.MENU_INIT:
+			_step_menu_init()
+		LoadStage.MENU_TEXTURES:
+			_step_menu_textures()
+		LoadStage.MENU_MUSIC:
+			_step_menu_music()
+		LoadStage.MENU_BUILD:
+			_step_menu_build()
+		LoadStage.MENU_WARMUP:
+			_step_menu_warmup()
 		LoadStage.DONE:
 			_finish()
+
+func _step_menu_init() -> void:
+	UITheme.build_app_theme()
+	ModeBanner.prewarm_shader()
+	if AudioManager != null:
+		AudioManager.preload_ui_sfx()
+	_set_status("Preloading mode artwork...", 0.14)
+	_stage = LoadStage.MENU_TEXTURES
+
+func _step_menu_textures() -> void:
+	var total: int = _menu_tex_paths.size()
+	if _menu_tex_idx < total:
+		ModeBanner.load_banner_texture(_menu_tex_paths[_menu_tex_idx])
+		_menu_tex_idx += 1
+		var frac: float = float(_menu_tex_idx) / maxf(1.0, float(total))
+		_set_status("Preloading mode artwork... (%d/%d)" % [_menu_tex_idx, total], 0.14 + frac * 0.24)
+		return
+	_set_status("Caching menu audio...", 0.38)
+	_stage = LoadStage.MENU_MUSIC
+
+func _step_menu_music() -> void:
+	var total: int = _menu_music_keys.size()
+	if _menu_music_idx < total:
+		if AudioManager != null:
+			AudioManager.preload_music_track(_menu_music_keys[_menu_music_idx])
+		_menu_music_idx += 1
+		var frac: float = float(_menu_music_idx) / maxf(1.0, float(total))
+		_set_status("Caching menu audio... (%d/%d)" % [_menu_music_idx, total], 0.38 + frac * 0.48)
+		return
+	_set_status("Building main menu...", 0.88)
+	_stage = LoadStage.MENU_BUILD
+
+func _step_menu_build() -> void:
+	menu_preloaded = true
+	var cb: Callable = _menu_build_cb
+	_menu_build_cb = Callable()
+	if cb.is_valid():
+		cb.call()
+	_menu_warmup_frames = MENU_WARMUP_FRAME_COUNT
+	_set_status("Warming up interface...", 0.94)
+	_stage = LoadStage.MENU_WARMUP
+
+func _step_menu_warmup() -> void:
+	_menu_warmup_frames -= 1
+	var done_frac: float = float(MENU_WARMUP_FRAME_COUNT - _menu_warmup_frames) / float(MENU_WARMUP_FRAME_COUNT)
+	_set_status("Ready", 0.94 + done_frac * 0.06)
+	if _menu_warmup_frames <= 0:
+		_display_progress = 1.0
+		if _bar_fill != null:
+			_bar_fill.anchor_right = 1.0
+			_bar_fill.color = UITheme.ACCENT_TEAL
+		if _bar_tip != null:
+			_bar_tip.visible = false
+		if _pct_lbl != null:
+			_pct_lbl.text = "100%"
+		_stage = LoadStage.DONE
 
 func _step_init() -> void:
 	if not _threaded_started:
@@ -291,9 +417,17 @@ func _step_init() -> void:
 	_weapons_list = WeaponRegistry.get_all_weapons()
 	UITheme.build_app_theme()
 	GameHUD.prewarm()
-	if _assets_preloaded_once:
+	if AudioManager != null:
+		_gun_keys = AudioManager.get_gunshot_preload_keys()
+	else:
+		_gun_keys = []
+	_gun_idx = 0
+	if _assets_preloaded_once and _game_audio_preloaded_once:
 		_set_status("Loading map...", 0.72)
 		_stage = LoadStage.SCENE_LOAD
+	elif _assets_preloaded_once:
+		_set_status("Caching combat audio...", 0.56)
+		_stage = LoadStage.GAME_AUDIO
 	else:
 		_set_status("Generating map textures...", 0.10)
 		_stage = LoadStage.TEXTURES
@@ -320,8 +454,26 @@ func _step_weapons() -> void:
 		WeaponModelBuilder.prewarm_weapon(_weapons_list[_wpn_idx])
 		_wpn_idx += 1
 	var frac: float = float(_wpn_idx) / maxf(1.0, float(total))
-	_set_status("Preloading weapon models... (%d/%d)" % [_wpn_idx, total], 0.42 + frac * 0.20)
+	_set_status("Preloading weapon models... (%d/%d)" % [_wpn_idx, total], 0.42 + frac * 0.14)
 	if _wpn_idx >= total:
+		_gun_idx = 0
+		_stage = LoadStage.GAME_AUDIO
+
+func _step_game_audio() -> void:
+	if _game_audio_preloaded_once or AudioManager == null:
+		_stage = LoadStage.FX
+		return
+	var total: int = _gun_keys.size()
+	var end_idx: int = mini(_gun_idx + GUN_AUDIO_PER_FRAME, total)
+	while _gun_idx < end_idx:
+		AudioManager.preload_gunshot_key(_gun_keys[_gun_idx])
+		_gun_idx += 1
+	var frac: float = float(_gun_idx) / maxf(1.0, float(total))
+	_set_status("Caching combat audio... (%d/%d)" % [_gun_idx, total], 0.56 + frac * 0.12)
+	if _gun_idx >= total:
+		AudioManager.preload_core_sfx()
+		AudioManager.preload_music_track("preround")
+		_game_audio_preloaded_once = true
 		_stage = LoadStage.FX
 
 func _step_fx() -> void:

@@ -413,18 +413,3 @@ func _draw_footer(center: Vector2, ring_r: float, tier: int, t_norm: float, acce
 		])
 		var fill_col: Color = COL_GOLD if is_latest_prestige else accent
 		draw_colored_polygon(d_in, _with_alpha(fill_col, alpha * lerpf(0.82, 0.98, t_norm)))
-
-	var lbl: String = "ELIMINATED" if tier == 1 else ("%dK" % tier)
-	if _is_headshot:
-		lbl = "HEADSHOT" if tier == 1 else ("%dK  ·  HS" % tier)
-	var font: Font = UITheme.get_font(UITheme.FontRole.UI_BOLD, 2)
-	if font == null:
-		font = ThemeDB.fallback_font
-	if font != null:
-		var lbl_y: float = pip_y + 17.0
-		var fsize: int = 11 if tier <= 3 else 12
-		var txt_col: Color = _with_alpha(COL_CORE, alpha * lerpf(0.86, 0.98, t_norm))
-		if tier >= 5 and _is_headshot:
-			txt_col = txt_col.lerp(_with_alpha(COL_GOLD, txt_col.a), 0.30)
-		draw_string_outline(font, Vector2(0.0, lbl_y), lbl, HORIZONTAL_ALIGNMENT_CENTER, size.x, fsize, 2, _with_alpha(COL_SHADOW, alpha * 0.85))
-		draw_string(font, Vector2(0.0, lbl_y), lbl, HORIZONTAL_ALIGNMENT_CENTER, size.x, fsize, txt_col)

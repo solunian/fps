@@ -8,8 +8,15 @@ const SETTINGS_PATH: String = "user://settings.cfg"
 const LOCKED_HORIZONTAL_FOV: float = 103.0
 const REFERENCE_ASPECT_RATIO: float = 16.0 / 9.0
 
+const VALORANT_YAW_DEG: float = 0.07
+const VALORANT_SENS_MIN: float = 0.01
+const VALORANT_SENS_MAX: float = 10.0
+const VALORANT_SENS_STEP: float = 0.001
+const VALORANT_SENS_DEFAULT: float = 0.4
+const SENSITIVITY_SCALE_VERSION: int = 2
+
 # Controls & Camera
-var mouse_sensitivity: float = 0.0022
+var mouse_sensitivity: float = VALORANT_SENS_DEFAULT
 var ads_sensitivity_multiplier: float = 0.65
 var fov: float = LOCKED_HORIZONTAL_FOV
 var player_name: String = "Player"
@@ -33,6 +40,7 @@ var crosshair_firing_error_mult: float = 1.0
 # Audio
 var master_volume: float = 0.8
 var sfx_volume: float = 0.85
+var music_volume: float = 0.65
 
 # Video
 var resolution: Vector2i = Vector2i(1280, 720)
@@ -281,13 +289,35 @@ func _capture_default_keybinds() -> void:
 					_default_keybinds[action] = enc
 					break
 
+static func normalize_mouse_sensitivity(val: float) -> float:
+	if not is_finite(val):
+		return VALORANT_SENS_DEFAULT
+	var rounded: float = roundf(val / VALORANT_SENS_STEP) * VALORANT_SENS_STEP
+	return clampf(rounded, VALORANT_SENS_MIN, VALORANT_SENS_MAX)
+
+static func radians_per_count_to_valorant(rad_per_count: float) -> float:
+	if not is_finite(rad_per_count) or rad_per_count <= 0.0:
+		return VALORANT_SENS_DEFAULT
+	return normalize_mouse_sensitivity(rad_to_deg(rad_per_count) / VALORANT_YAW_DEG)
+
+func get_mouse_look_radians_per_count() -> float:
+	return normalize_mouse_sensitivity(mouse_sensitivity) * deg_to_rad(VALORANT_YAW_DEG)
+
 func load_settings(path: String = SETTINGS_PATH) -> void:
 	var cfg: ConfigFile = ConfigFile.new()
 	var err: Error = cfg.load(path)
 	if err != OK:
 		return
 
-	mouse_sensitivity = clampf(float(cfg.get_value("controls", "mouse_sensitivity", mouse_sensitivity)), 0.0001, 0.02)
+	var sens_version: int = int(cfg.get_value("controls", "sensitivity_version", 1))
+	if cfg.has_section_key("controls", "mouse_sensitivity"):
+		var raw_sens: float = float(cfg.get_value("controls", "mouse_sensitivity", mouse_sensitivity))
+		if sens_version < SENSITIVITY_SCALE_VERSION:
+			mouse_sensitivity = radians_per_count_to_valorant(raw_sens)
+		else:
+			mouse_sensitivity = normalize_mouse_sensitivity(raw_sens)
+	else:
+		mouse_sensitivity = normalize_mouse_sensitivity(mouse_sensitivity)
 	ads_sensitivity_multiplier = clampf(float(cfg.get_value("controls", "ads_sensitivity_multiplier", ads_sensitivity_multiplier)), 0.1, 2.0)
 	fov = LOCKED_HORIZONTAL_FOV
 	player_name = str(cfg.get_value("profile", "player_name", player_name))
@@ -311,6 +341,7 @@ func load_settings(path: String = SETTINGS_PATH) -> void:
 
 	master_volume = float(cfg.get_value("audio", "master_volume", master_volume))
 	sfx_volume = float(cfg.get_value("audio", "sfx_volume", sfx_volume))
+	music_volume = float(cfg.get_value("audio", "music_volume", music_volume))
 	mute_when_unfocused = bool(cfg.get_value("audio", "mute_when_unfocused", mute_when_unfocused))
 
 	var res_x: int = int(cfg.get_value("video", "res_x", resolution.x))
@@ -343,7 +374,9 @@ func load_settings(path: String = SETTINGS_PATH) -> void:
 func save_settings(path: String = SETTINGS_PATH) -> Error:
 	var cfg: ConfigFile = ConfigFile.new()
 	cfg.set_value("profile", "player_name", player_name)
+	mouse_sensitivity = normalize_mouse_sensitivity(mouse_sensitivity)
 	cfg.set_value("controls", "mouse_sensitivity", mouse_sensitivity)
+	cfg.set_value("controls", "sensitivity_version", SENSITIVITY_SCALE_VERSION)
 	cfg.set_value("controls", "ads_sensitivity_multiplier", ads_sensitivity_multiplier)
 	cfg.set_value("controls", "fov", LOCKED_HORIZONTAL_FOV)
 
@@ -364,6 +397,7 @@ func save_settings(path: String = SETTINGS_PATH) -> Error:
 
 	cfg.set_value("audio", "master_volume", master_volume)
 	cfg.set_value("audio", "sfx_volume", sfx_volume)
+	cfg.set_value("audio", "music_volume", music_volume)
 	cfg.set_value("audio", "mute_when_unfocused", mute_when_unfocused)
 
 	cfg.set_value("video", "res_x", resolution.x)
@@ -416,6 +450,15 @@ func apply_audio() -> void:
 	if sfx_idx >= 0:
 		AudioServer.set_bus_volume_db(sfx_idx, linear_to_db(max(0.0001, sfx_volume)))
 		AudioServer.set_bus_mute(sfx_idx, sfx_volume <= 0.001)
+	var music_idx: int = AudioServer.get_bus_index("Music")
+	if music_idx == -1:
+		AudioServer.add_bus()
+		music_idx = AudioServer.get_bus_count() - 1
+		AudioServer.set_bus_name(music_idx, "Music")
+		AudioServer.set_bus_send(music_idx, "Master")
+	if music_idx >= 0:
+		AudioServer.set_bus_volume_db(music_idx, linear_to_db(max(0.0001, music_volume)))
+		AudioServer.set_bus_mute(music_idx, music_volume <= 0.001)
 
 func apply_video(apply_window_mode: bool = false) -> void:
 	if DisplayServer.get_name() == "headless":

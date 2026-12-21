@@ -77,6 +77,7 @@ func _set_zoom(level: int) -> void:
 	var new_ads: bool = valid_level > 0
 	var new_scoped: bool = new_ads and current_weapon != null and current_weapon.has_scope
 	if valid_level != zoom_level or new_ads != is_ads or new_scoped != is_scoped:
+		var scope_ui_changed: bool = (new_scoped != is_scoped) or (valid_level != zoom_level)
 		zoom_level = valid_level
 		is_ads = new_ads
 		is_scoped = new_scoped
@@ -88,6 +89,10 @@ func _set_zoom(level: int) -> void:
 		elif valid_level == 2 and current_weapon != null:
 			fov_target = current_weapon.secondary_zoom_fov * fov_scale
 		ads_changed.emit(is_ads, is_scoped, fov_target)
+		if scope_ui_changed:
+			_last_emit_scoped = is_scoped
+			_last_emit_zoom = zoom_level
+			spread_details_updated.emit(movement_spread_deg, fire_spread, current_spread_deg, is_scoped, zoom_level)
 
 func _cycle_zoom() -> void:
 	if current_weapon == null or not current_weapon.can_ads or reload_timer > 0.0 or equip_timer > 0.0:
@@ -153,7 +158,8 @@ func step(
 		equip_timer = maxf(0.0, equip_timer - delta)
 
 	# Reload handling
-	if reload_timer > 0.0:
+	var was_reloading: bool = reload_timer > 0.0
+	if was_reloading:
 		if is_ads or is_scoped or zoom_level > 0:
 			_set_zoom(0)
 		reload_timer -= delta
@@ -183,7 +189,7 @@ func step(
 			result["dirs"] = mr_alt["dirs"]
 			result["is_alt"] = true
 			fire_cooldown = current_weapon.alt_melee_cooldown if current_weapon.alt_melee_cooldown > 0.0 else current_weapon.get_fire_interval(false) * 2.0
-		elif current_weapon.can_ads and reload_timer <= 0.0 and equip_timer <= 0.0:
+		elif current_weapon.can_ads and not was_reloading and reload_timer <= 0.0 and equip_timer <= 0.0:
 			_cycle_zoom()
 
 	# Recoil & spread recovery

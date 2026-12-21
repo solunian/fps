@@ -129,22 +129,41 @@ var _hover_sub_lbl: Label = null
 var _quiet_title_lbl: Label = null
 var _launch_hint_lbl: Label = null
 var _crest_lbl: Label = null
+static var _texture_cache: Dictionary = {}
+static var _banner_shader_cache: Shader = null
+
+var _tag_style: StyleBoxFlat = null
 var _tag_lbl: Label = null
 var _tag_panel: PanelContainer = null
+
+static func _get_banner_shader() -> Shader:
+	if _banner_shader_cache == null:
+		_banner_shader_cache = Shader.new()
+		_banner_shader_cache.code = BANNER_SHADER_CODE
+	return _banner_shader_cache
+
+static func prewarm_shader() -> void:
+	_get_banner_shader()
 
 static func load_banner_texture(res_path: String) -> Texture2D:
 	if res_path.is_empty():
 		return null
+	if _texture_cache.has(res_path):
+		return _texture_cache[res_path] as Texture2D
+	var tex: Texture2D = null
 	if ResourceLoader.exists(res_path):
 		var res: Resource = load(res_path)
 		if res is Texture2D:
-			return res as Texture2D
-	var abs_path: String = ProjectSettings.globalize_path(res_path)
-	if FileAccess.file_exists(abs_path):
-		var img: Image = Image.load_from_file(abs_path)
-		if img != null and not img.is_empty():
-			return ImageTexture.create_from_image(img)
-	return null
+			tex = res as Texture2D
+	if tex == null:
+		var abs_path: String = ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(abs_path):
+			var img: Image = Image.load_from_file(abs_path)
+			if img != null and not img.is_empty():
+				tex = ImageTexture.create_from_image(img)
+	if tex != null:
+		_texture_cache[res_path] = tex
+	return tex
 
 func configure(config: Dictionary) -> void:
 	mode_id = int(config.get("mode_id", GameEnums.GameModeType.COMPETITIVE))
@@ -211,10 +230,8 @@ func _build_layers() -> void:
 	_visual_root.add_child(_under_glow)
 
 	# 2. Clipped artwork layer with grayscale -> vibrant hover shader
-	var sh: Shader = Shader.new()
-	sh.code = BANNER_SHADER_CODE
 	_art_mat = ShaderMaterial.new()
-	_art_mat.shader = sh
+	_art_mat.shader = _get_banner_shader()
 	_art_mat.set_shader_parameter("accent_color", accent_color)
 	_art_mat.set_shader_parameter("notch_px", notch_height)
 	_art_mat.set_shader_parameter("top_clip_px", 10.0)
@@ -413,19 +430,20 @@ func _apply_visual_state(t: float) -> void:
 
 	# Tag pill style transitions from muted slate to bright accent fill
 	if _tag_panel != null and _tag_lbl != null:
-		var s: StyleBoxFlat = StyleBoxFlat.new()
+		if _tag_style == null:
+			_tag_style = StyleBoxFlat.new()
+			_tag_style.set_border_width_all(1)
+			_tag_style.set_corner_radius_all(0)
+			_tag_style.anti_aliasing = false
+			_tag_style.content_margin_left = 9
+			_tag_style.content_margin_right = 9
+			_tag_style.content_margin_top = 2
+			_tag_style.content_margin_bottom = 2
+			_tag_panel.add_theme_stylebox_override("panel", _tag_style)
 		var bg_idle: Color = Color(0.09, 0.10, 0.12, 0.96)
 		var bg_hov: Color = accent_color
-		s.bg_color = bg_idle.lerp(bg_hov, t)
-		s.border_color = Color(0.45, 0.48, 0.52, 0.65).lerp(accent_color.lightened(0.28), t)
-		s.set_border_width_all(1)
-		s.set_corner_radius_all(0)
-		s.anti_aliasing = false
-		s.content_margin_left = 9
-		s.content_margin_right = 9
-		s.content_margin_top = 2
-		s.content_margin_bottom = 2
-		_tag_panel.add_theme_stylebox_override("panel", s)
+		_tag_style.bg_color = bg_idle.lerp(bg_hov, t)
+		_tag_style.border_color = Color(0.45, 0.48, 0.52, 0.65).lerp(accent_color.lightened(0.28), t)
 		_tag_lbl.add_theme_color_override("font_color", Color(0.72, 0.75, 0.78).lerp(Color(0.05, 0.06, 0.08), t))
 
 	# Quiet title fades out completely on hover so there is zero duplicate label;

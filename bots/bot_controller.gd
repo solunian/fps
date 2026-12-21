@@ -17,6 +17,36 @@ var _params: Dictionary = {}
 var _cached_diff: int = -1
 var _cached_enemy: PlayerController = null
 var _los_query: PhysicsRayQueryParameters3D = null
+var _heard_noise_pos: Vector3 = Vector3.ZERO
+var _heard_noise_timer: float = 0.0
+var _heard_noise_priority: float = 0.0
+
+func on_noise_heard(source_pos: Vector3, radius: float, source_peer_id: int, source_team: int, kind: String) -> void:
+	if player == null or not is_instance_valid(player) or not player.health_comp.is_alive:
+		return
+	if source_peer_id == player.peer_id:
+		return
+	if not GameEnums.can_damage(player.team, source_team, player.peer_id, source_peer_id):
+		return
+	var dist: float = player.global_position.distance_to(source_pos)
+	if dist > radius:
+		return
+	# Higher priority for closer sounds and gunshots over footsteps
+	var kind_w: float = 1.6 if kind == "shot" else (1.2 if kind == "reload" or kind == "land" else 1.0)
+	var prio: float = kind_w * (1.0 - dist / maxf(1.0, radius))
+	if prio >= _heard_noise_priority or _heard_noise_timer <= 0.0:
+		_heard_noise_pos = source_pos
+		_heard_noise_priority = prio
+		_heard_noise_timer = 4.5 if kind == "shot" else 2.8
+		# Immediately bias look direction toward the sound if no enemy is currently spotted
+		if _spotted_enemy_id < 0:
+			var to_n: Vector3 = source_pos - player.global_position
+			to_n.y = 0.0
+			if to_n.length_squared() > 0.25:
+				var d: Vector3 = to_n.normalized()
+				_desired_yaw = atan2(-d.x, -d.z)
+				_target_waypoint = source_pos
+				_has_waypoint = true
 
 func _init(p: PlayerController, diff: int = GameEnums.BotDifficulty.MEDIUM) -> void:
 	player = p
@@ -55,6 +85,10 @@ func generate_input(
 
 	var params: Dictionary = _get_params()
 	_decision_timer -= delta
+	if _heard_noise_timer > 0.0:
+		_heard_noise_timer = maxf(0.0, _heard_noise_timer - delta)
+		if _heard_noise_timer <= 0.0:
+			_heard_noise_priority = 0.0
 	_strafe_timer -= delta
 	if _strafe_timer <= 0.0:
 		_strafe_timer = randf_range(0.7, 1.9)
@@ -183,6 +217,10 @@ func _choose_waypoint(map: MapBase, obj_mgr: ObjectiveManager, _round_phase: int
 	if obj_mgr != null and player.team == GameEnums.Team.ATTACKERS and obj_mgr.carrier_id == player.peer_id and not map.site_zones.is_empty():
 		var site: Dictionary = map.site_zones[randi() % map.site_zones.size()]
 		_target_waypoint = site["pos"] as Vector3
+		_has_waypoint = true
+		return
+	if _heard_noise_timer > 0.0:
+		_target_waypoint = _heard_noise_pos
 		_has_waypoint = true
 		return
 	if not map.nav_waypoints.is_empty():

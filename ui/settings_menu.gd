@@ -139,6 +139,7 @@ func _capture_snapshot() -> void:
 		"crosshair_firing_error_mult": SettingsManager.crosshair_firing_error_mult,
 		"master_volume": SettingsManager.master_volume,
 		"sfx_volume": SettingsManager.sfx_volume,
+		"music_volume": SettingsManager.music_volume,
 		"vsync": SettingsManager.vsync,
 		"max_fps": SettingsManager.max_fps,
 		"graphics_quality": SettingsManager.graphics_quality,
@@ -175,6 +176,7 @@ func _restore_snapshot() -> void:
 	SettingsManager.crosshair_firing_error_mult = float(_snap_cfg["crosshair_firing_error_mult"])
 	SettingsManager.master_volume = float(_snap_cfg["master_volume"])
 	SettingsManager.sfx_volume = float(_snap_cfg["sfx_volume"])
+	SettingsManager.music_volume = float(_snap_cfg.get("music_volume", SettingsManager.music_volume))
 	SettingsManager.vsync = bool(_snap_cfg["vsync"])
 	SettingsManager.max_fps = int(_snap_cfg["max_fps"])
 	SettingsManager.graphics_quality = int(_snap_cfg["graphics_quality"])
@@ -467,9 +469,8 @@ func _build_gameplay_tab() -> Control:
 	vb.add_child(_setting_row(_labeled_row("Display Name", name_edit)))
 
 	vb.add_child(_make_section_title("Aim & Camera"))
-	vb.add_child(_setting_row(_slider_row("Mouse Sensitivity", 0.0005, 0.008, 0.0001, SettingsManager.mouse_sensitivity,
-		func(v: float) -> void: SettingsManager.mouse_sensitivity = v,
-		func(v: float) -> String: return "%.4f" % v)))
+	vb.add_child(_setting_row(_sensitivity_row("Mouse Sensitivity", SettingsManager.VALORANT_SENS_MIN, SettingsManager.VALORANT_SENS_MAX, SettingsManager.VALORANT_SENS_STEP, SettingsManager.mouse_sensitivity,
+		func(v: float) -> void: SettingsManager.mouse_sensitivity = v)))
 	vb.add_child(_setting_row(_slider_row("ADS Sensitivity Mult", 0.2, 1.2, 0.05, SettingsManager.ads_sensitivity_multiplier,
 		func(v: float) -> void: SettingsManager.ads_sensitivity_multiplier = v,
 		func(v: float) -> String: return "%.2f×" % v)))
@@ -945,6 +946,11 @@ func _build_audio_tab() -> Control:
 			SettingsManager.sfx_volume = v
 			SettingsManager.apply_audio(),
 		func(v: float) -> String: return "%d%%" % int(roundf(v * 100.0)))))
+	vb.add_child(_setting_row(_slider_row("Music Volume", 0.0, 1.0, 0.05, SettingsManager.music_volume,
+		func(v: float) -> void:
+			SettingsManager.music_volume = v
+			SettingsManager.apply_audio(),
+		func(v: float) -> String: return "%d%%" % int(roundf(v * 100.0)))))
 
 	vb.add_child(_make_section_title("Sound Check"))
 	var test_btn: Button = _make_action_btn("TEST SOUND", false, 32, 136)
@@ -1165,3 +1171,48 @@ func _slider_row_ref(label_txt: String, min_v: float, max_v: float, step_v: floa
 		cb.call(v)
 	)
 	return {"row": row, "slider": s, "label": vl}
+
+func _sensitivity_row(label_txt: String, min_v: float, max_v: float, step_v: float, cur_v: float, cb: Callable) -> Control:
+	var norm_cur: float = SettingsManager.normalize_mouse_sensitivity(cur_v)
+	var s: HSlider = HSlider.new()
+	s.min_value = min_v
+	s.max_value = max_v
+	s.step = step_v
+	s.value = norm_cur
+	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+	var row: HBoxContainer = _labeled_row(label_txt, s)
+	var le: LineEdit = LineEdit.new()
+	le.text = "%.3f" % norm_cur
+	le.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	le.custom_minimum_size = Vector2(78, 0)
+	le.max_length = 6
+	le.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_style_line_edit(le)
+	row.add_child(le)
+
+	var apply_text: Callable = func(txt: String) -> void:
+		var cleaned: String = txt.strip_edges()
+		if cleaned.is_valid_float():
+			var norm_v: float = SettingsManager.normalize_mouse_sensitivity(float(cleaned))
+			s.set_value_no_signal(norm_v)
+			le.text = "%.3f" % norm_v
+			cb.call(norm_v)
+		else:
+			le.text = "%.3f" % SettingsManager.normalize_mouse_sensitivity(s.value)
+
+	s.value_changed.connect(func(v: float) -> void:
+		var norm_v: float = SettingsManager.normalize_mouse_sensitivity(v)
+		if not le.has_focus():
+			le.text = "%.3f" % norm_v
+		cb.call(norm_v)
+	)
+	le.text_submitted.connect(func(txt: String) -> void:
+		apply_text.call(txt)
+		le.release_focus()
+	)
+	le.focus_exited.connect(func() -> void:
+		apply_text.call(le.text)
+	)
+	return row

@@ -4,6 +4,9 @@ extends Control
 signal buy_weapon_requested(weapon_id: String)
 signal buy_armor_requested(armor_type: int)
 signal buy_utility_requested(utility_type: int)
+signal sell_weapon_requested(weapon_id: String)
+signal sell_armor_requested(armor_type: int)
+signal sell_utility_requested(utility_type: int)
 signal refund_requested
 signal close_requested
 signal team_buy_ping(weapon_name: String)
@@ -37,31 +40,15 @@ class BuyBackdrop extends Control:
 		if size.x <= 1.0 or size.y <= 1.0:
 			return
 		draw_rect(Rect2(Vector2.ZERO, size), COL_BACKDROP, true)
-		# Subtle header & footer matte bands for crisp typographic contrast
-		draw_rect(Rect2(0.0, 0.0, size.x, 54.0), Color(0.024, 0.028, 0.036, 0.48), true)
+		# Subtle footer matte band for crisp typographic contrast
 		draw_rect(Rect2(0.0, size.y - 30.0, size.x, 30.0), Color(0.024, 0.028, 0.036, 0.40), true)
-		# Razor coral top accent bar + clean 1px chalk hairline beneath header
-		draw_rect(Rect2(0.0, 0.0, size.x, 2.0), Color(COL_RED.r, COL_RED.g, COL_RED.b, 0.90), true)
-		draw_line(Vector2(20.0, 53.5), Vector2(size.x - 20.0, 53.5), Color(COL_IVORY.r, COL_IVORY.g, COL_IVORY.b, 0.14), 1.0)
 		draw_line(Vector2(20.0, size.y - 30.5), Vector2(size.x - 20.0, size.y - 30.5), Color(COL_IVORY.r, COL_IVORY.g, COL_IVORY.b, 0.08), 1.0)
 
-# Header labels & actions
-var _phase_badge_lbl: Label
-var _timer_pill: PanelContainer
-var _timer_lbl: Label
-var _credits_lbl: Label
-var _min_next_lbl: Label
-var _refund_btn: Button
+# Footer status
 var _status_lbl: Label
 var _status_pill: PanelContainer
 
-# Quick-buy buttons (FOCUS_NONE)
-var _qbuy_full_btn: Button
-var _qbuy_half_btn: Button
-var _qbuy_eco_btn: Button
-
 # Dynamic containers
-var _teammates_box: VBoxContainer
 var _weapon_cards: Dictionary = {} # weapon_id -> Dictionary of refs
 var _shield_cards: Dictionary = {} # armor_type -> Dictionary of refs
 var _util_cards: Dictionary = {} # utility_type -> Dictionary of refs
@@ -85,6 +72,10 @@ var _can_buy: bool = true
 var _min_next_round: int = 2700
 var _primary_id: String = ""
 var _secondary_id: String = "classic"
+var _primary_mag: int = -1
+var _primary_reserve: int = -1
+var _secondary_mag: int = -1
+var _secondary_reserve: int = -1
 var _armor_type: int = GameEnums.ArmorType.NONE
 var _armor_val: float = 0.0
 var _util_counts: Dictionary = {
@@ -184,7 +175,7 @@ func _build_ui() -> void:
 	_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_margin.add_theme_constant_override("margin_left", 20)
 	_margin.add_theme_constant_override("margin_right", 20)
-	_margin.add_theme_constant_override("margin_top", 8)
+	_margin.add_theme_constant_override("margin_top", 14)
 	_margin.add_theme_constant_override("margin_bottom", 6)
 	add_child(_margin)
 
@@ -192,128 +183,12 @@ func _build_ui() -> void:
 	root.add_theme_constant_override("separation", 10)
 	_margin.add_child(root)
 
-	# ===================== TOP HEADER BAR =====================
-	var header: HBoxContainer = HBoxContainer.new()
-	header.custom_minimum_size = Vector2(0, 42)
-	header.add_theme_constant_override("separation", 14)
-	root.add_child(header)
-
-	var h_left: HBoxContainer = HBoxContainer.new()
-	h_left.add_theme_constant_override("separation", 10)
-	h_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(h_left)
-
-	var phase_mark: ColorRect = ColorRect.new()
-	phase_mark.custom_minimum_size = Vector2(3, 16)
-	phase_mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	phase_mark.color = COL_RED
-	h_left.add_child(phase_mark)
-
-	_phase_badge_lbl = UITheme.make_label("BUY PHASE", 12, COL_IVORY, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_BOLD, 2)
-	_phase_badge_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h_left.add_child(_phase_badge_lbl)
-
-	_timer_pill = PanelContainer.new()
-	_timer_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_timer_pill.add_theme_stylebox_override("panel", _style_box(
-		Color(0.056, 0.064, 0.076, 0.72),
-		Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.65),
-		0, 0, 10, 2, 0, 0, 2
-	))
-	_timer_lbl = UITheme.make_label("0:25", 19, COL_AMBER, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.DISPLAY_SEMI, 1)
-	_timer_pill.add_child(_timer_lbl)
-	h_left.add_child(_timer_pill)
-
-	var h_mid: HBoxContainer = HBoxContainer.new()
-	h_mid.alignment = BoxContainer.ALIGNMENT_CENTER
-	h_mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h_mid.size_flags_stretch_ratio = 1.4
-	h_mid.add_theme_constant_override("separation", 16)
-	_credits_lbl = UITheme.make_label("¤ 800", 28, COL_CREDS, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.DISPLAY, 1)
-	_min_next_lbl = UITheme.make_label("MIN NEXT ¤ 2,700   ·   WIN ¤ 3,800", 10, COL_MUTED, HORIZONTAL_ALIGNMENT_CENTER, UITheme.FontRole.UI_SEMI, 1)
-	_min_next_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h_mid.add_child(_credits_lbl)
-	h_mid.add_child(_min_next_lbl)
-	header.add_child(h_mid)
-
-	var h_right: HBoxContainer = HBoxContainer.new()
-	h_right.alignment = BoxContainer.ALIGNMENT_END
-	h_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h_right.add_theme_constant_override("separation", 8)
-	header.add_child(h_right)
-
-	_refund_btn = _make_tactical_button("UNDO LAST", false, 28)
-	_refund_btn.custom_minimum_size = Vector2(118, 28)
-	_refund_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_refund_btn.pressed.connect(func() -> void: refund_requested.emit())
-	h_right.add_child(_refund_btn)
-
-	var close_btn: Button = Button.new()
-	close_btn.text = "×"
-	close_btn.focus_mode = Control.FOCUS_NONE
-	close_btn.custom_minimum_size = Vector2(30, 28)
-	close_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	close_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	UITheme.apply_font(close_btn, UITheme.FontRole.UI_BOLD, 18, 0)
-	close_btn.add_theme_color_override("font_color", COL_IVORY)
-	close_btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	close_btn.add_theme_stylebox_override("normal", _style_box(Color(0.068, 0.078, 0.092, 0.65), COL_BORDER_SOFT, 1, 1, 2, 0, 0))
-	close_btn.add_theme_stylebox_override("hover", _style_box(COL_RED, COL_RED, 1, 1, 2, 0, 0))
-	close_btn.add_theme_stylebox_override("pressed", _style_box(Color(0.76, 0.18, 0.24, 1.0), COL_RED, 1, 1, 2, 0, 0))
-	close_btn.pressed.connect(func() -> void: close_requested.emit())
-	h_right.add_child(close_btn)
-
-	# ===================== MAIN BODY (3-PANE FULL SCREEN) =====================
+	# ===================== MAIN BODY (2-PANE FULL SCREEN) =====================
 	var body: HBoxContainer = HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 12)
 	root.add_child(body)
-
-	# ---------- LEFT: TEAM ECONOMY & QUICK BUY SIDEBAR ----------
-	var team_panel: PanelContainer = PanelContainer.new()
-	team_panel.custom_minimum_size = Vector2(166, 0)
-	team_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	team_panel.add_theme_stylebox_override("panel", _style_box(COL_PANEL, COL_BORDER_SOFT, 1, 1, 10, 8, 0))
-	body.add_child(team_panel)
-
-	var team_vb: VBoxContainer = VBoxContainer.new()
-	team_vb.add_theme_constant_override("separation", 8)
-	team_panel.add_child(team_vb)
-
-	team_vb.add_child(_make_col_header("TEAM"))
-
-	var team_scroll: ScrollContainer = ScrollContainer.new()
-	team_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	team_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	team_vb.add_child(team_scroll)
-
-	_teammates_box = VBoxContainer.new()
-	_teammates_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_teammates_box.add_theme_constant_override("separation", 0)
-	team_scroll.add_child(_teammates_box)
-
-	# Smart Quick-Buy hairline action stack
-	var qbuy_vb: VBoxContainer = VBoxContainer.new()
-	qbuy_vb.add_theme_constant_override("separation", 5)
-	team_vb.add_child(qbuy_vb)
-
-	qbuy_vb.add_child(_make_col_header("QUICK BUY"))
-
-	_qbuy_full_btn = _make_quick_buy_button("FULL BUY", true)
-	_qbuy_full_btn.tooltip_text = "Heavy shields + best affordable rifle + balanced utility"
-	_qbuy_full_btn.pressed.connect(func() -> void: _on_quick_buy("full"))
-	qbuy_vb.add_child(_qbuy_full_btn)
-
-	_qbuy_half_btn = _make_quick_buy_button("HALF BUY", false)
-	_qbuy_half_btn.tooltip_text = "Guardian / Bulldog / Spectre + Light or Heavy shields"
-	_qbuy_half_btn.pressed.connect(func() -> void: _on_quick_buy("half"))
-	qbuy_vb.add_child(_qbuy_half_btn)
-
-	_qbuy_eco_btn = _make_quick_buy_button("ECO / PISTOL", false)
-	_qbuy_eco_btn.tooltip_text = "Save credits; optional Sheriff / Ghost or Light shields"
-	_qbuy_eco_btn.pressed.connect(func() -> void: _on_quick_buy("eco"))
-	qbuy_vb.add_child(_qbuy_eco_btn)
 
 	# ---------- CENTER: 5-COLUMN WEAPONS/SHIELDS + BOTTOM ABILITIES ----------
 	var center_col: VBoxContainer = VBoxContainer.new()
@@ -491,7 +366,7 @@ func _build_ui() -> void:
 	footer.add_theme_constant_override("separation", 12)
 	root.add_child(footer)
 
-	var key_hints: Label = UITheme.make_label("B Close   ·   BACKSPACE Undo   ·   RMB Request", 10, COL_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI, 1)
+	var key_hints: Label = UITheme.make_label("B Close   ·   LMB Buy / Rebuy   ·   RMB Sell / Request   ·   BACKSPACE Undo", 10, COL_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI, 1)
 	key_hints.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	key_hints.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	footer.add_child(key_hints)
@@ -810,8 +685,9 @@ func _add_weapon_card(parent: Control, wid: String) -> void:
 				if mb.button_index == MOUSE_BUTTON_LEFT:
 					buy_weapon_requested.emit(wid)
 				elif mb.button_index == MOUSE_BUTTON_RIGHT:
-					if _refundable_weapon_ids.has(wid):
-						refund_requested.emit()
+					var is_owned: bool = (wid == _primary_id or wid == _secondary_id)
+					if is_owned:
+						sell_weapon_requested.emit(wid)
 					elif not _free_mode and w.cost > 0:
 						AudioManager.play_2d("buy_request", -7.0)
 						team_buy_ping.emit(w.display_name)
@@ -894,8 +770,8 @@ func _add_shield_card(parent: Control, armor_type: int, title: String, amount: i
 				card.accept_event()
 				if mb.button_index == MOUSE_BUTTON_LEFT:
 					buy_armor_requested.emit(armor_type)
-				elif mb.button_index == MOUSE_BUTTON_RIGHT and _refundable_armor and _armor_type == armor_type:
-					refund_requested.emit()
+				elif mb.button_index == MOUSE_BUTTON_RIGHT and _armor_type == armor_type and _armor_val > 0.0:
+					sell_armor_requested.emit(armor_type)
 	)
 
 	_shield_cards[armor_type] = {
@@ -995,8 +871,8 @@ func _add_utility_card(parent: Control, utype: int, title: String, key_str: Stri
 				card.accept_event()
 				if mb.button_index == MOUSE_BUTTON_LEFT:
 					buy_utility_requested.emit(utype)
-				elif mb.button_index == MOUSE_BUTTON_RIGHT and int(_refundable_utils.get(utype, 0)) > 0:
-					refund_requested.emit()
+				elif mb.button_index == MOUSE_BUTTON_RIGHT and int(_util_counts.get(utype, 0)) > 0:
+					sell_utility_requested.emit(utype)
 	)
 
 	_util_cards[utype] = {
@@ -1065,25 +941,8 @@ func refresh(credits: int, teammates_info: Array[Dictionary], message: String = 
 	if not sound_kind.is_empty():
 		play_feedback_sound(sound_kind)
 
-func update_phase_timer(seconds: float) -> void:
-	if _free_mode:
-		_timer_lbl.text = "FREE"
-		_timer_lbl.add_theme_color_override("font_color", COL_TEAL)
-		return
-	var s: int = maxi(0, int(ceilf(seconds)))
-	if s == _last_timer_sec:
-		return
-	_last_timer_sec = s
-	_timer_lbl.text = "%d:%02d" % [s / 60, s % 60]
-	var urgent: bool = (s <= 5 and s > 0)
-	var col: Color = COL_RED if urgent else COL_AMBER
-	_timer_lbl.add_theme_color_override("font_color", col)
-	if _timer_pill != null:
-		_timer_pill.add_theme_stylebox_override("panel", _style_box(
-			Color(0.18, 0.05, 0.06, 0.78) if urgent else Color(0.056, 0.064, 0.076, 0.72),
-			Color(col.r, col.g, col.b, 0.75),
-			0, 0, 10, 2, 0, 0, 2
-		))
+func update_phase_timer(_seconds: float) -> void:
+	pass
 
 func play_feedback_sound(kind: String) -> void:
 	match kind:
@@ -1108,6 +967,10 @@ func _apply_loadout_state(state: Dictionary) -> void:
 	_min_next_round = int(state.get("min_next_round", _current_credits + 1900))
 	_primary_id = str(state.get("primary_id", ""))
 	_secondary_id = str(state.get("secondary_id", "classic"))
+	_primary_mag = int(state.get("primary_mag", -1))
+	_primary_reserve = int(state.get("primary_reserve", -1))
+	_secondary_mag = int(state.get("secondary_mag", -1))
+	_secondary_reserve = int(state.get("secondary_reserve", -1))
 	_armor_type = int(state.get("armor_type", GameEnums.ArmorType.NONE))
 	_armor_val = float(state.get("armor", 0.0))
 	var raw_u: Variant = state.get("utility", {})
@@ -1135,45 +998,17 @@ func _fmt_credits(val: int) -> String:
 	return "¤ " + s
 
 func _update_header() -> void:
-	var q_enabled: bool = _free_mode or _can_buy
-	if _qbuy_full_btn != null:
-		_qbuy_full_btn.disabled = not q_enabled
-	if _qbuy_half_btn != null:
-		_qbuy_half_btn.disabled = not q_enabled
-	if _qbuy_eco_btn != null:
-		_qbuy_eco_btn.disabled = not q_enabled
+	pass
 
-	if _free_mode:
-		_phase_badge_lbl.text = "PRACTICE ARMORY"
-		_phase_badge_lbl.add_theme_color_override("font_color", COL_IVORY)
-		_credits_lbl.text = "FREE LOADOUT"
-		_credits_lbl.add_theme_color_override("font_color", COL_TEAL)
-		_min_next_lbl.text = "ALL GEAR UNLOCKED"
-		_timer_lbl.text = "FREE"
-		_timer_lbl.add_theme_color_override("font_color", COL_TEAL)
-		if _timer_pill != null:
-			_timer_pill.add_theme_stylebox_override("panel", _style_box(
-				Color(0.052, 0.140, 0.118, 0.72),
-				Color(COL_TEAL.r, COL_TEAL.g, COL_TEAL.b, 0.70),
-				0, 0, 10, 2, 0, 0, 2
-			))
-		_refund_btn.visible = false
-	else:
-		_phase_badge_lbl.text = "BUY PHASE" if _can_buy else "SHOP LOCKED"
-		_phase_badge_lbl.add_theme_color_override("font_color", COL_IVORY if _can_buy else COL_MUTED)
-		_credits_lbl.text = _fmt_credits(_current_credits)
-		_credits_lbl.add_theme_color_override("font_color", COL_CREDS)
-		var win_bonus: int = GameState.win_reward if GameState != null else 3000
-		var max_cap: int = GameState.max_credits if GameState != null else 9000
-		var next_win: int = mini(max_cap, _current_credits + win_bonus)
-		_min_next_lbl.text = "MIN NEXT %s   ·   NEXT WIN %s" % [_fmt_credits(_min_next_round), _fmt_credits(next_win)]
-		_refund_btn.visible = true
-		if _refundable_count > 0 and _can_buy:
-			_refund_btn.disabled = false
-			_refund_btn.text = "UNDO +%s" % _fmt_credits(_refundable_last_cost)
-		else:
-			_refund_btn.disabled = true
-			_refund_btn.text = "UNDO LAST"
+func _weapon_needs_refill(wid: String) -> bool:
+	var w: WeaponResource = WeaponRegistry.get_weapon(wid)
+	if w == null:
+		return false
+	if wid == _primary_id and (_primary_mag >= 0 or _primary_reserve >= 0):
+		return (_primary_mag >= 0 and _primary_mag < w.magazine_size) or (_primary_reserve >= 0 and _primary_reserve < w.reserve_ammo)
+	if wid == _secondary_id and (_secondary_mag >= 0 or _secondary_reserve >= 0):
+		return (_secondary_mag >= 0 and _secondary_mag < w.magazine_size) or (_secondary_reserve >= 0 and _secondary_reserve < w.reserve_ammo)
+	return false
 
 func _set_status(msg: String) -> void:
 	_status_lbl.text = msg
@@ -1182,11 +1017,11 @@ func _set_status(msg: String) -> void:
 		return
 	var low: String = msg.to_lower()
 	var col: Color = COL_MUTED
-	if low.contains("insufficient") or low.contains("cannot") or low.contains("ended") or low.contains("return") or low.contains("invalid") or low.contains("already") or low.contains("maximum") or low.contains("move back") or low.contains("only allowed") or low.contains("heavy shields"):
+	if low.contains("insufficient") or low.contains("cannot") or low.contains("ended") or low.contains("return") or low.contains("invalid") or low.contains("already") or low.contains("maximum") or low.contains("move back") or low.contains("only allowed") or low.contains("heavy shields") or low.contains("not owned") or low.contains("not equipped"):
 		col = COL_RED
-	elif low.contains("equipped") or low.contains("bought") or low.contains("upgraded") or low.contains("quick buy"):
+	elif low.contains("equipped") or low.contains("bought") or low.contains("rebought") or low.contains("upgraded") or low.contains("quick buy"):
 		col = COL_TEAL
-	elif low.contains("refunded") or low.contains("saving"):
+	elif low.contains("refunded") or low.contains("sold") or low.contains("saving"):
 		col = COL_AMBER
 	_status_lbl.add_theme_color_override("font_color", col)
 	_status_pill.add_theme_stylebox_override("panel", _style_box(Color(0, 0, 0, 0), Color(col.r, col.g, col.b, 0.72), 0, 0, 8, 1, 0, 0, 1))
@@ -1205,10 +1040,11 @@ func _refresh_all_cards() -> void:
 		var price_lbl: Label = d["price"] as Label
 
 		var is_owned: bool = (wid == _primary_id or wid == _secondary_id)
+		var needs_refill: bool = is_owned and _weapon_needs_refill(wid)
 		var is_hovered: bool = (_hovered_key == "w:" + wid)
 		var affordable: bool = _free_mode or (w.cost <= _current_credits)
 		var locked: bool = (not _free_mode and not _can_buy)
-		var can_sell: bool = is_owned and _refundable_weapon_ids.has(wid) and not locked
+		var can_sell: bool = is_owned and (_free_mode or _refundable_weapon_ids.has(wid)) and not locked and wid != WeaponRegistry.get_default_secondary()
 
 		var bg: Color = COL_CARD
 		var border_col: Color = COL_BORDER_SOFT
@@ -1244,8 +1080,12 @@ func _refresh_all_cards() -> void:
 
 		if is_owned:
 			tag.text = ""
-			price_lbl.text = "OWNED · RMB" if can_sell else "OWNED"
-			price_lbl.add_theme_color_override("font_color", price_col)
+			if needs_refill and not locked:
+				price_lbl.text = "REBUY · RMB" if can_sell else "REBUY"
+				price_lbl.add_theme_color_override("font_color", COL_AMBER)
+			else:
+				price_lbl.text = "OWNED · RMB" if can_sell else "OWNED"
+				price_lbl.add_theme_color_override("font_color", price_col)
 		else:
 			tag.text = ""
 			price_lbl.text = "FREE" if (_free_mode or w.cost == 0) else _fmt_credits(w.cost)
@@ -1285,7 +1125,7 @@ func _refresh_all_cards() -> void:
 			border_col = COL_TEAL
 			bottom_w = 2
 			icon_col = COL_TEAL
-			state_lbl.text = "RMB SELL" if (_refundable_armor and not locked) else "EQUIPPED"
+			state_lbl.text = "RMB SELL" if ((_free_mode or _refundable_armor) and not locked) else "EQUIPPED"
 			state_lbl.add_theme_color_override("font_color", COL_TEAL)
 			price_lbl.text = "OWNED"
 			price_col = COL_TEAL
@@ -1575,9 +1415,16 @@ func _refresh_inspector_action() -> void:
 		var owned: bool = (wid == _primary_id or wid == _secondary_id)
 		var locked: bool = (not _free_mode and not _can_buy)
 		if owned:
-			_insp_action_btn.text = "EQUIPPED"
-			_insp_action_btn.disabled = true
-			_insp_sub_hint.text = "RMB on card to refund" if _refundable_weapon_ids.has(wid) else "Currently equipped"
+			var needs_refill: bool = _weapon_needs_refill(wid)
+			var can_sell: bool = (_free_mode or _refundable_weapon_ids.has(wid)) and not locked and wid != WeaponRegistry.get_default_secondary()
+			if needs_refill and not locked:
+				_insp_action_btn.text = "REBUY  —  REFILL AMMO"
+				_insp_action_btn.disabled = false
+				_insp_sub_hint.text = "LMB Rebuy ammo   ·   RMB Sell" if can_sell else "LMB Rebuy ammo"
+			else:
+				_insp_action_btn.text = "EQUIPPED"
+				_insp_action_btn.disabled = true
+				_insp_sub_hint.text = "RMB on card to sell" if can_sell else "Currently equipped"
 		elif locked:
 			_insp_action_btn.text = "SHOP LOCKED"
 			_insp_action_btn.disabled = true
@@ -1675,42 +1522,5 @@ func _category_name(cat: int) -> String:
 
 # ===================== TEAMMATES SIDEBAR =====================
 
-func _populate_teammates(infos: Array[Dictionary]) -> void:
-	for c: Node in _teammates_box.get_children():
-		c.queue_free()
-	for info: Dictionary in infos:
-		var is_me: bool = bool(info.get("is_local", false))
-		var row: PanelContainer = PanelContainer.new()
-		row.add_theme_stylebox_override("panel", _style_box(
-			Color(COL_TEAL.r, COL_TEAL.g, COL_TEAL.b, 0.08) if is_me else Color(0, 0, 0, 0),
-			Color(COL_TEAL.r, COL_TEAL.g, COL_TEAL.b, 0.55) if is_me else Color(COL_IVORY.r, COL_IVORY.g, COL_IVORY.b, 0.08),
-			0, 0, 6, 7, 0, 2 if is_me else 0, 1
-		))
-		var vb: VBoxContainer = VBoxContainer.new()
-		vb.add_theme_constant_override("separation", 2)
-		row.add_child(vb)
-
-		var top: HBoxContainer = HBoxContainer.new()
-		var nm: String = str(info.get("name", ""))
-		if is_me:
-			nm = "YOU"
-		var n_lbl: Label = UITheme.make_label(nm, 11, COL_TEAL if is_me else COL_IVORY, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.HEADING)
-		n_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		n_lbl.clip_text = true
-		top.add_child(n_lbl)
-		top.add_child(UITheme.make_label(_fmt_credits(int(info.get("credits", 0))), 10, COL_CREDS, HORIZONTAL_ALIGNMENT_RIGHT, UITheme.FontRole.UI_SEMI))
-		vb.add_child(top)
-
-		var bot: HBoxContainer = HBoxContainer.new()
-		bot.add_theme_constant_override("separation", 6)
-		var w_lbl: Label = UITheme.make_label(str(info.get("weapon", "Classic")).to_upper(), 9, COL_MUTED, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI, 1)
-		w_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		w_lbl.clip_text = true
-		bot.add_child(w_lbl)
-		var ap: int = int(info.get("armor", 0))
-		if ap > 0:
-			var ap_col: Color = COL_TEAL if ap > 25 else COL_STEEL
-			bot.add_child(UITheme.make_label("AP %d" % ap, 9, ap_col, HORIZONTAL_ALIGNMENT_RIGHT, UITheme.FontRole.UI_BOLD, 0))
-		vb.add_child(bot)
-
-		_teammates_box.add_child(row)
+func _populate_teammates(_infos: Array[Dictionary]) -> void:
+	pass

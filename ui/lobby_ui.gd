@@ -31,6 +31,8 @@ func _ready() -> void:
 	_refresh_players()
 	_sync_controls_from_state()
 	_refresh_address_display()
+	if AudioManager != null:
+		AudioManager.play_mode_music(GameState.game_mode, 0.65)
 
 func _exit_tree() -> void:
 	if NetworkManager != null:
@@ -436,6 +438,8 @@ func _sync_controls_from_state() -> void:
 	_ot_cb.set_pressed_no_signal(GameState.overtime_enabled)
 	_refresh_address_display()
 	_refresh_players()
+	if AudioManager != null:
+		AudioManager.play_mode_music(GameState.game_mode, 0.65)
 
 func _refresh_players() -> void:
 	if _players_box == null:

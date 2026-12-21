@@ -4,19 +4,24 @@ extends Node3D
 signal detonated(pos: Vector3, thrower_id: int)
 
 # Phoenix-style corner-curving flash flare:
-# Travels straight briefly (0.08s), then curves sharply left (-1.0) or right (+1.0)
-# along a tight horizontal arc to pop cleanly around a corner!
+# Moves at a fixed, constant speed (2,000 units/s = 20.0 m/s) along a
+# predetermined 90-degree curving path (left -1.0 or right +1.0), detonating
+# after a 0.6-second windup.
+
+const SPEED: float = 20.0 # 2,000 units/sec at 100 units/m
+const STRAIGHT_TIME: float = 0.08
+const WINDUP_TIME: float = 0.6
+const CURVE_ANGLE: float = PI * 0.5 # Exact 90-degree curve
+const CURVE_TIME: float = WINDUP_TIME - STRAIGHT_TIME
+const TURN_RATE: float = CURVE_ANGLE / CURVE_TIME
+const CURVE_RADIUS: float = SPEED / TURN_RATE
 
 var thrower_id: int = 1
 var curve_dir: float = -1.0 # -1.0 = left (LMB), +1.0 = right (RMB)
+var _origin: Vector3 = Vector3.ZERO
 var _fwd: Vector3 = Vector3.FORWARD
 var _right: Vector3 = Vector3.RIGHT
 var _elapsed: float = 0.0
-var _straight_time: float = 0.085
-var _total_time: float = 0.42
-var _speed: float = 20.5
-var _turn_rate: float = 4.6 # rad/s curve rate around corners
-var _cur_angle: float = 0.0
 var _done: bool = false
 var _orb: MeshInstance3D = null
 var _halo: MeshInstance3D = null
@@ -142,15 +147,17 @@ void fragment() {
 	_burst_base_mat.shader = _ring_burst_shader
 	_burst_base_mat.set_shader_parameter("alpha_val", 1.0)
 
-func setup(p_thrower_id: int, origin: Vector3, dir: Vector3, p_curve_dir: float) -> void:
+func setup(p_thrower_id: int, origin: Vector3, dir: Vector3, p_curve_dir: float, _thrower_velocity: Vector3 = Vector3.ZERO) -> void:
 	thrower_id = p_thrower_id
-	global_position = origin if origin.is_finite() else Vector3.ZERO
+	_origin = origin if origin.is_finite() else Vector3.ZERO
+	global_position = _origin
 	_fwd = dir.normalized() if (dir.is_finite() and dir.length_squared() > 0.0001) else Vector3.FORWARD
 	var flat_right: Vector3 = _fwd.cross(Vector3.UP)
 	if flat_right.length_squared() < 0.001:
 		flat_right = Vector3.RIGHT
 	_right = flat_right.normalized()
 	curve_dir = -1.0 if p_curve_dir < 0.0 else 1.0
+	_elapsed = 0.0
 
 	if DisplayServer.get_name() != "headless":
 		_ensure_shared()
@@ -167,25 +174,24 @@ func setup(p_thrower_id: int, origin: Vector3, dir: Vector3, p_curve_dir: float)
 		_halo.material_override = _halo_mat
 		add_child(_halo)
 
+func sample_position(t: float) -> Vector3:
+	var clamped_t: float = clampf(t, 0.0, WINDUP_TIME)
+	if clamped_t <= STRAIGHT_TIME:
+		return _origin + _fwd * (SPEED * clamped_t)
+	var tau: float = clamped_t - STRAIGHT_TIME
+	var angle: float = TURN_RATE * tau
+	var fwd_dist: float = SPEED * STRAIGHT_TIME + CURVE_RADIUS * sin(angle)
+	var side_dist: float = curve_dir * CURVE_RADIUS * (1.0 - cos(angle))
+	return _origin + _fwd * fwd_dist + _right * side_dist
+
 func _physics_process(delta: float) -> void:
 	if _done:
 		return
-	_elapsed += delta
+	_elapsed = minf(_elapsed + delta, WINDUP_TIME)
 
-	# Curve smoothly left or right after short straight lead-in
-	var move_dir: Vector3 = _fwd
-	if _elapsed > _straight_time:
-		_cur_angle += curve_dir * _turn_rate * delta
-		# Rotate forward direction around UP axis (negative angle curves right in right-handed coords)
-		var b: Basis = Basis(Vector3.UP, -_cur_angle)
-		move_dir = (b * _fwd).normalized()
-		# Gently keep horizontal near eye level so it whips cleanly around corner walls
-		move_dir.y = lerpf(move_dir.y, 0.0, 0.65)
-		move_dir = move_dir.normalized()
-
-	var step: Vector3 = move_dir * _speed * delta
+	var next_pos: Vector3 = sample_position(_elapsed)
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(global_position, global_position + step, GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER)
+	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(global_position, next_pos, GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER)
 	var hit: Dictionary = space.intersect_ray(q)
 	if not hit.is_empty():
 		var hit_pos: Vector3 = hit["position"] as Vector3
@@ -194,7 +200,7 @@ func _physics_process(delta: float) -> void:
 		_trigger()
 		return
 
-	global_position += step
+	global_position = next_pos
 
 	# Lightweight fiery ember streak particles while curving
 	if DisplayServer.get_name() != "headless":
@@ -204,7 +210,7 @@ func _physics_process(delta: float) -> void:
 			_trail_timer = 0.024
 			_spawn_trail_dot(global_position)
 
-	if _elapsed >= _total_time:
+	if _elapsed >= WINDUP_TIME:
 		_trigger()
 
 func _init_trail_pool() -> void:

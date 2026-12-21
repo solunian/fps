@@ -78,7 +78,7 @@ func _build_map() -> void:
 	for tx: float in [-15.5, 15.5]:
 		for tz: float in [-13.5, 13.5]:
 			MapBuilderHelper.add_box(self, "Tree_T", Vector3(tx, 1.2, tz), Vector3(0.45, 2.4, 0.45), m_wood, true, GameEnums.LAYER_WORLD, 1.4, true)
-			MapBuilderHelper.add_trim_strip(self, "Tree_Planter", Vector3(tx, 0.22, tz), Vector3(1.55, 0.44, 1.55), m_stone, true)
+			MapBuilderHelper.add_box(self, "Tree_Planter", Vector3(tx, 0.22, tz), Vector3(1.55, 0.44, 1.55), m_stone, true, GameEnums.LAYER_WORLD, 2.5, true)
 			MapBuilderHelper.add_box(self, "Tree_C1", Vector3(tx, 2.95, tz), Vector3(1.65, 1.7, 1.65), m_foliage, false, 0, 1.5, true)
 			MapBuilderHelper.add_box(self, "Tree_C2", Vector3(tx, 4.25, tz), Vector3(1.15, 1.5, 1.15), m_foliage, false, 0, 1.3, true)
 			MapBuilderHelper.add_box(self, "Tree_C3", Vector3(tx, 5.20, tz), Vector3(0.60, 0.9, 0.60), m_foliage, false, 0, 1.1, true)

@@ -16,6 +16,8 @@ var _body_mi: MeshInstance3D
 var _head_mi: MeshInstance3D
 var _head_area: Area3D
 var _body_area: Area3D
+var _solid_body: AnimatableBody3D
+var _solid_shape: CollisionShape3D
 var _hp_label: Label3D
 var _anim_tw: Tween = null
 var _flash_tw: Tween = null
@@ -236,6 +238,21 @@ func _build() -> void:
 	_head_area.position = Vector3(0.0, 1.62, 0.0)
 	add_child(_head_area)
 
+	# Solid player-blocking body on LAYER_PLAYER so players cannot clip through
+	# training dummies while bullet raycasts still hit the exact LAYER_HITBOX areas.
+	_solid_body = AnimatableBody3D.new()
+	_solid_body.name = "SolidCollider"
+	_solid_body.collision_layer = GameEnums.LAYER_PLAYER
+	_solid_body.collision_mask = 0
+	_solid_body.sync_to_physics = false
+	_solid_shape = CollisionShape3D.new()
+	var sbs: BoxShape3D = BoxShape3D.new()
+	sbs.size = Vector3(0.58, 1.82, 0.36)
+	_solid_shape.shape = sbs
+	_solid_shape.position = Vector3(0.0, 0.91, 0.0)
+	_solid_body.add_child(_solid_shape)
+	add_child(_solid_body)
+
 	if DisplayServer.get_name() != "headless":
 		_hp_label = Label3D.new()
 		_hp_label.position = Vector3(0.0, 1.98, 0.0)
@@ -291,6 +308,8 @@ func apply_target_hit(amount: float, hit_zone: int) -> bool:
 		_respawn_timer = 1.6
 		_body_area.monitorable = false
 		_head_area.monitorable = false
+		if _solid_shape != null:
+			_solid_shape.disabled = true
 		_anim_tw = create_tween()
 		_anim_tw.tween_property(_mesh_root, "rotation_degrees:x", -88.0, 0.17).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	else:
@@ -308,6 +327,8 @@ func _physics_process(delta: float) -> void:
 			_hp = 100.0
 			_body_area.monitorable = true
 			_head_area.monitorable = true
+			if _solid_shape != null:
+				_solid_shape.disabled = false
 			_kill_tw()
 			_anim_tw = create_tween()
 			_anim_tw.tween_property(_mesh_root, "rotation_degrees:x", 0.0, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)

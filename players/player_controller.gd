@@ -124,6 +124,8 @@ var _has_phys_interp: bool = false
 var _remote_interp_vel: Vector3 = Vector3.ZERO
 var _has_remote_interp_vel: bool = false
 var _remote_grounded: bool = true
+var _remote_was_grounded: bool = true
+var _remote_noise_cd: float = 0.0
 var _step_col: KinematicCollision3D = KinematicCollision3D.new()
 var _overlap_col: KinematicCollision3D = KinematicCollision3D.new()
 var _current_move_speed_mult: float = 1.0
@@ -256,6 +258,8 @@ func _is_first_person_view() -> bool:
 	return (is_local_player or is_spectated) and not GameState.is_dedicated_server
 
 func set_spectated(active: bool) -> void:
+	if active and not health_comp.is_alive:
+		return
 	if is_spectated == active:
 		return
 	is_spectated = active
@@ -439,10 +443,10 @@ func _on_died(_attacker_id: int, _weapon_id: String, hit_zone: int) -> void:
 		if not _death_anim_triggered:
 			var is_hs: bool = (hit_zone == GameEnums.HitZone.HEAD) or (_last_hit_zone == GameEnums.HitZone.HEAD)
 			trigger_death_animation(_last_hit_dir, velocity, _last_hit_impulse, is_hs)
-	if viewmodel != null:
-		viewmodel.visible = false
 	if weapon_ctrl != null:
 		weapon_ctrl._set_ads(false)
+	if viewmodel != null:
+		viewmodel.visible = false
 
 func _on_inventory_changed() -> void:
 	_sync_active_weapon_to_ctrl(false)
@@ -464,8 +468,11 @@ func _sync_active_weapon_to_ctrl(skip_delay: bool) -> void:
 		viewmodel.set_weapon(w)
 	if visual != null:
 		visual.set_weapon(wid)
-	if not skip_delay and is_local_player and w != null:
-		AudioManager.play_2d("switch", -4.0)
+	if not skip_delay and w != null and AudioManager != null:
+		if is_local_player:
+			AudioManager.play_2d("switch", -4.0)
+		elif not GameState.is_dedicated_server:
+			AudioManager.play_3d("switch", global_position, -8.0, randf_range(0.95, 1.05), 11.0)
 
 func _on_ammo_changed(new_mag: int, new_reserve: int, _wid: String) -> void:
 	var entry: Dictionary = inventory.get_active_entry()
@@ -486,6 +493,13 @@ func _on_weapon_fired(w: WeaponResource, origin: Vector3, dirs: PackedVector3Arr
 				AudioManager.play_shot_2d(w.sound_key)
 	elif visual != null:
 		visual.trigger_fire_anim(is_heavy_melee)
+	if AudioManager != null and health_comp.is_alive and w != null:
+		var noise_r: float = 10.0 if w.fire_mode == GameEnums.FireMode.MELEE else 62.0
+		if w.sound_key == "shot_ghost" or w.sound_key == "shot_spectre" or w.sound_key == "shot_phantom":
+			noise_r = 26.0
+		elif w.sound_key == "shot_operator" or w.sound_key == "shot_outlaw" or w.sound_key == "shot_marshal":
+			noise_r = 82.0
+		AudioManager.emit_noise(origin, noise_r, peer_id, team, "shot")
 	player_fired.emit(self, w, origin, dirs, is_alt)
 
 func _on_reload_started(_duration: float) -> void:
@@ -494,8 +508,16 @@ func _on_reload_started(_duration: float) -> void:
 			viewmodel.trigger_reload()
 		if AudioManager != null:
 			AudioManager.play_2d("reload", -3.0)
+	elif not GameState.is_dedicated_server and AudioManager != null:
+		AudioManager.play_3d("reload", global_position, -3.5, randf_range(0.96, 1.04), 16.0)
+	if AudioManager != null and health_comp.is_alive:
+		AudioManager.emit_noise(global_position, 14.0, peer_id, team, "reload")
 
 func _on_ads_changed(ads_active: bool, scoped_active: bool, target_fov: float) -> void:
+	if not health_comp.is_alive:
+		if viewmodel != null:
+			viewmodel.visible = false
+		return
 	if viewmodel != null and _is_first_person_view():
 		viewmodel.set_scoped_hidden(scoped_active)
 	if camera != null and _is_first_person_view():
@@ -531,7 +553,7 @@ func _input(event: InputEvent) -> void:
 		# Guard against OS cursor-recapture synthetic jumps
 		if rel.length() > 350.0:
 			return
-		var sens: float = SettingsManager.mouse_sensitivity
+		var sens: float = SettingsManager.get_mouse_look_radians_per_count()
 		if weapon_ctrl != null and weapon_ctrl.is_ads:
 			sens *= SettingsManager.ads_sensitivity_multiplier
 		aim_yaw = wrapf(aim_yaw - rel.x * sens, -PI, PI)
@@ -918,8 +940,14 @@ func simulate_movement(inp: Dictionary, delta: float, with_audio: bool = true) -
 			_land_dip_vel = maxf(_land_dip_vel, clampf((impact_spd - 1.5) * 0.25, 0.75, 2.75))
 			_land_pitch_vel = maxf(_land_pitch_vel, clampf((impact_spd - 1.8) * 2.8, 7.5, 24.0))
 			player_landed.emit(self, impact_spd)
-			if with_audio and is_local_player:
-				AudioManager.play_2d("land", clampf(-12.0 + impact_spd * 0.8, -12.0, -2.0))
+			if with_audio and AudioManager != null:
+				var land_vol: float = clampf(-11.0 + impact_spd * 0.85, -11.0, -1.5)
+				if is_local_player:
+					AudioManager.play_2d("land", land_vol)
+				elif not GameState.is_dedicated_server:
+					AudioManager.play_3d("land", global_position, land_vol + 2.0, randf_range(0.94, 1.06), 24.0)
+			if AudioManager != null and impact_spd > 4.2:
+				AudioManager.emit_noise(global_position, clampf(10.0 + impact_spd * 1.4, 10.0, 26.0), peer_id, team, "land")
 	_was_grounded = now_grounded
 
 	if with_audio and now_grounded:
@@ -929,13 +957,16 @@ func simulate_movement(inp: Dictionary, delta: float, with_audio: bool = true) -
 			var stride: float = 2.05 if not is_crouched else 1.45
 			if _step_distance >= stride:
 				_step_distance = 0.0
-				_footstep_toggle = (_footstep_toggle + 1) % 2
+				_footstep_toggle = (_footstep_toggle + 1) % 4
 				var key: String = "footstep_%d" % _footstep_toggle
-				var vol: float = -24.0 if (is_walking or is_crouched) else -10.5
+				var quiet: bool = is_walking or is_crouched
+				var vol: float = -24.0 if quiet else -10.0
 				if is_local_player:
 					AudioManager.play_2d(key, vol, randf_range(0.92, 1.08))
-				elif not GameState.is_dedicated_server:
-					AudioManager.play_3d(key, global_position, vol + 2.0, randf_range(0.92, 1.08), 26.0)
+				elif not GameState.is_dedicated_server and not quiet:
+					AudioManager.play_3d(key, global_position, vol + 3.0, randf_range(0.92, 1.08), 22.0)
+				if not quiet and AudioManager != null:
+					AudioManager.emit_noise(global_position, 20.0, peer_id, team, "footstep")
 		else:
 			_step_distance = 0.0
 
@@ -1276,3 +1307,27 @@ func _process(delta: float) -> void:
 			spd = global_position.distance_to(_last_interp_pos) / maxf(delta, 0.001)
 		_last_interp_pos = global_position
 		visual.update_anim(delta, spd, grounded_anim, is_crouched, aim_pitch)
+		# Drive proximity 3D footsteps and landings for remote players & bots (skip quiet walk/crouch)
+		if health_comp.is_alive and not GameState.is_dedicated_server and AudioManager != null:
+			if not _remote_was_grounded and grounded_anim:
+				var fall_spd: float = absf(_remote_interp_vel.y) if _has_remote_interp_vel else 5.0
+				if fall_spd > 3.5:
+					AudioManager.play_3d("land", global_position, clampf(-10.0 + fall_spd * 0.85, -10.0, 0.0), randf_range(0.94, 1.06), 24.0)
+			_remote_was_grounded = grounded_anim
+			var is_running_loud: bool = grounded_anim and not is_crouched and spd > 3.6
+			if is_running_loud:
+				_step_distance += spd * delta
+				if _step_distance >= 2.05:
+					_step_distance = 0.0
+					_footstep_toggle = (_footstep_toggle + 1) % 4
+					AudioManager.play_3d("footstep_%d" % _footstep_toggle, global_position, -7.0, randf_range(0.92, 1.08), 22.0)
+			elif not grounded_anim or spd <= 1.2:
+				_step_distance = 0.0
+			# Emit tactical noise on server/offline for bots moving loudly
+			if is_running_loud and NetworkManager.is_server():
+				_remote_noise_cd -= delta
+				if _remote_noise_cd <= 0.0:
+					_remote_noise_cd = 0.38
+					AudioManager.emit_noise(global_position, 20.0, peer_id, team, "footstep")
+			else:
+				_remote_noise_cd = 0.0

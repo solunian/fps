@@ -185,14 +185,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.0005
 			nwave_ms = 1.05
 			nwave_gain = 0.48
-			crack_fc = 3650.0
-			crack_gain = 0.88
+			crack_fc = 3450.0
+			crack_gain = 0.84
 			crack_decay = 90.0
-			air_edge_gain = 0.34
-			bark_fc = 1380.0
-			bark_gain = 0.74
+			air_edge_gain = 0.28
+			bark_fc = 1520.0
+			bark_gain = 0.88
 			bark_decay = 35.0
-			bark_q_damp = 0.96
+			bark_q_damp = 0.90
 			blast_fc_hi = 3800.0
 			blast_fc_lo = 380.0
 			blast_fc_decay = 28.0
@@ -202,10 +202,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 23.0
 			sub_hi = 126.0
 			sub_lo = 58.0
-			sub_gain = 0.56
+			sub_gain = 0.36
 			sub_decay = 34.0
 			rumble_fc = 170.0
-			rumble_gain = 0.40
+			rumble_gain = 0.22
 			rumble_decay = 22.0
 			tail_mix = 0.21
 			tail_decay = 11.5
@@ -221,14 +221,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.0004
 			nwave_ms = 1.70
 			nwave_gain = 0.72
-			crack_fc = 2750.0
-			crack_gain = 1.06
+			crack_fc = 2850.0
+			crack_gain = 1.08
 			crack_decay = 58.0
-			air_edge_gain = 0.42
-			bark_fc = 960.0
-			bark_gain = 1.08
+			air_edge_gain = 0.44
+			bark_fc = 1040.0
+			bark_gain = 1.12
 			bark_decay = 19.0
-			bark_q_damp = 0.95
+			bark_q_damp = 0.90
 			blast_fc_hi = 3300.0
 			blast_fc_lo = 220.0
 			blast_fc_decay = 15.0
@@ -238,10 +238,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 11.5
 			sub_hi = 114.0
 			sub_lo = 42.0
-			sub_gain = 1.12
+			sub_gain = 0.78
 			sub_decay = 20.0
 			rumble_fc = 145.0
-			rumble_gain = 0.88
+			rumble_gain = 0.58
 			rumble_decay = 10.5
 			scatter_amt = 0.44
 			tail_mix = 0.40
@@ -262,14 +262,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.0005
 			nwave_ms = 0.95
 			nwave_gain = 0.44
-			crack_fc = 3950.0
-			crack_gain = 0.82
+			crack_fc = 4500.0
+			crack_gain = 0.86
 			crack_decay = 110.0
-			air_edge_gain = 0.36
-			bark_fc = 1540.0
-			bark_gain = 0.72
+			air_edge_gain = 0.40
+			bark_fc = 1920.0
+			bark_gain = 0.76
 			bark_decay = 44.0
-			bark_q_damp = 0.95
+			bark_q_damp = 0.88
 			blast_fc_hi = 4100.0
 			blast_fc_lo = 460.0
 			blast_fc_decay = 34.0
@@ -279,10 +279,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 29.0
 			sub_hi = 130.0
 			sub_lo = 62.0
-			sub_gain = 0.48
+			sub_gain = 0.26
 			sub_decay = 40.0
 			rumble_fc = 185.0
-			rumble_gain = 0.34
+			rumble_gain = 0.16
 			rumble_decay = 28.0
 			tail_mix = 0.15
 			tail_decay = 14.0
@@ -298,14 +298,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.0012
 			nwave_ms = 0.95
 			nwave_gain = 0.22
-			crack_fc = 2350.0
-			crack_gain = 0.34
+			crack_fc = 2650.0
+			crack_gain = 0.36
 			crack_decay = 98.0
-			air_edge_gain = 0.10
-			bark_fc = 1120.0
-			bark_gain = 0.42
+			air_edge_gain = 0.14
+			bark_fc = 1320.0
+			bark_gain = 0.46
 			bark_decay = 42.0
-			bark_q_damp = 1.15
+			bark_q_damp = 1.05
 			blast_fc_hi = 2200.0
 			blast_fc_lo = 310.0
 			blast_fc_decay = 32.0
@@ -315,14 +315,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 30.0
 			sub_hi = 118.0
 			sub_lo = 54.0
-			sub_gain = 0.58
+			sub_gain = 0.32
 			sub_decay = 36.0
 			rumble_fc = 155.0
-			rumble_gain = 0.30
+			rumble_gain = 0.16
 			rumble_decay = 28.0
 			is_silenced = true
-			vent_fc = 4200.0
-			vent_gain = 0.52
+			vent_fc = 4150.0
+			vent_gain = 0.54
 			vent_decay = 46.0
 			tail_mix = 0.11
 			tail_decay = 15.0
@@ -338,14 +338,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.00035
 			nwave_ms = 1.55
 			nwave_gain = 0.72
-			crack_fc = 3450.0
-			crack_gain = 1.18
+			crack_fc = 3850.0
+			crack_gain = 1.24
 			crack_decay = 62.0
-			air_edge_gain = 0.48
-			bark_fc = 1180.0
-			bark_gain = 1.16
+			air_edge_gain = 0.52
+			bark_fc = 1340.0
+			bark_gain = 1.22
 			bark_decay = 17.5
-			bark_q_damp = 0.88
+			bark_q_damp = 0.78
 			blast_fc_hi = 4200.0
 			blast_fc_lo = 260.0
 			blast_fc_decay = 16.5
@@ -355,10 +355,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 12.2
 			sub_hi = 128.0
 			sub_lo = 46.0
-			sub_gain = 1.00
+			sub_gain = 0.74
 			sub_decay = 21.0
 			rumble_fc = 155.0
-			rumble_gain = 0.78
+			rumble_gain = 0.50
 			rumble_decay = 11.5
 			tail_mix = 0.52
 			tail_decay = 6.2
@@ -374,14 +374,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.00045
 			nwave_ms = 0.85
 			nwave_gain = 0.42
-			crack_fc = 4350.0
-			crack_gain = 0.84
+			crack_fc = 4950.0
+			crack_gain = 0.88
 			crack_decay = 118.0
-			air_edge_gain = 0.40
-			bark_fc = 1720.0
-			bark_gain = 0.76
+			air_edge_gain = 0.44
+			bark_fc = 2150.0
+			bark_gain = 0.80
 			bark_decay = 48.0
-			bark_q_damp = 0.94
+			bark_q_damp = 0.86
 			blast_fc_hi = 4400.0
 			blast_fc_lo = 520.0
 			blast_fc_decay = 38.0
@@ -391,10 +391,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 32.0
 			sub_hi = 132.0
 			sub_lo = 65.0
-			sub_gain = 0.45
+			sub_gain = 0.24
 			sub_decay = 42.0
 			rumble_fc = 195.0
-			rumble_gain = 0.30
+			rumble_gain = 0.15
 			rumble_decay = 32.0
 			tail_mix = 0.13
 			tail_decay = 16.0
@@ -410,14 +410,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.0012
 			nwave_ms = 0.95
 			nwave_gain = 0.22
-			crack_fc = 2300.0
-			crack_gain = 0.32
+			crack_fc = 2350.0
+			crack_gain = 0.34
 			crack_decay = 104.0
-			air_edge_gain = 0.10
-			bark_fc = 1020.0
-			bark_gain = 0.42
+			air_edge_gain = 0.12
+			bark_fc = 1120.0
+			bark_gain = 0.44
 			bark_decay = 44.0
-			bark_q_damp = 1.15
+			bark_q_damp = 1.08
 			blast_fc_hi = 2100.0
 			blast_fc_lo = 300.0
 			blast_fc_decay = 34.0
@@ -427,14 +427,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 32.0
 			sub_hi = 112.0
 			sub_lo = 52.0
-			sub_gain = 0.62
+			sub_gain = 0.42
 			sub_decay = 38.0
 			rumble_fc = 150.0
-			rumble_gain = 0.32
+			rumble_gain = 0.22
 			rumble_decay = 30.0
 			is_silenced = true
-			vent_fc = 3800.0
-			vent_gain = 0.48
+			vent_fc = 4050.0
+			vent_gain = 0.58
 			vent_decay = 48.0
 			tail_mix = 0.11
 			tail_decay = 15.5
@@ -450,14 +450,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.0004
 			nwave_ms = 1.85
 			nwave_gain = 0.78
-			crack_fc = 2600.0
+			crack_fc = 2550.0
 			crack_gain = 1.06
 			crack_decay = 52.0
 			air_edge_gain = 0.42
-			bark_fc = 880.0
-			bark_gain = 1.08
+			bark_fc = 840.0
+			bark_gain = 1.10
 			bark_decay = 16.0
-			bark_q_damp = 0.94
+			bark_q_damp = 0.90
 			blast_fc_hi = 3100.0
 			blast_fc_lo = 210.0
 			blast_fc_decay = 14.0
@@ -467,10 +467,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 10.5
 			sub_hi = 108.0
 			sub_lo = 38.0
-			sub_gain = 1.18
+			sub_gain = 0.92
 			sub_decay = 18.0
 			rumble_fc = 135.0
-			rumble_gain = 0.92
+			rumble_gain = 0.68
 			rumble_decay = 9.5
 			scatter_amt = 0.48
 			tail_mix = 0.46
@@ -496,14 +496,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.00045
 			nwave_ms = 1.55
 			nwave_gain = 0.66
-			crack_fc = 2500.0
-			crack_gain = 0.92
+			crack_fc = 2650.0
+			crack_gain = 0.94
 			crack_decay = 68.0
-			air_edge_gain = 0.34
-			bark_fc = 850.0
-			bark_gain = 1.02
+			air_edge_gain = 0.36
+			bark_fc = 960.0
+			bark_gain = 1.04
 			bark_decay = 24.0
-			bark_q_damp = 0.98
+			bark_q_damp = 0.92
 			blast_fc_hi = 2850.0
 			blast_fc_lo = 225.0
 			blast_fc_decay = 20.0
@@ -513,10 +513,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 16.0
 			sub_hi = 106.0
 			sub_lo = 42.0
-			sub_gain = 1.05
+			sub_gain = 0.72
 			sub_decay = 24.0
 			rumble_fc = 140.0
-			rumble_gain = 0.80
+			rumble_gain = 0.52
 			rumble_decay = 15.0
 			scatter_amt = 0.34
 			tail_mix = 0.28
@@ -533,14 +533,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.0004
 			nwave_ms = 1.25
 			nwave_gain = 0.56
-			crack_fc = 3550.0
+			crack_fc = 3500.0
 			crack_gain = 0.96
 			crack_decay = 78.0
 			air_edge_gain = 0.38
-			bark_fc = 1420.0
-			bark_gain = 0.90
+			bark_fc = 1280.0
+			bark_gain = 0.94
 			bark_decay = 28.0
-			bark_q_damp = 0.92
+			bark_q_damp = 0.84
 			blast_fc_hi = 3950.0
 			blast_fc_lo = 340.0
 			blast_fc_decay = 22.0
@@ -550,10 +550,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 18.5
 			sub_hi = 122.0
 			sub_lo = 52.0
-			sub_gain = 0.72
+			sub_gain = 0.52
 			sub_decay = 28.0
 			rumble_fc = 165.0
-			rumble_gain = 0.58
+			rumble_gain = 0.36
 			rumble_decay = 16.0
 			tail_mix = 0.30
 			tail_decay = 8.8
@@ -569,14 +569,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.00032
 			nwave_ms = 1.45
 			nwave_gain = 0.70
-			crack_fc = 3850.0
-			crack_gain = 1.20
+			crack_fc = 4550.0
+			crack_gain = 1.26
 			crack_decay = 65.0
-			air_edge_gain = 0.50
-			bark_fc = 1320.0
-			bark_gain = 1.10
+			air_edge_gain = 0.54
+			bark_fc = 1680.0
+			bark_gain = 1.14
 			bark_decay = 20.0
-			bark_q_damp = 0.88
+			bark_q_damp = 0.76
 			blast_fc_hi = 4450.0
 			blast_fc_lo = 275.0
 			blast_fc_decay = 18.0
@@ -586,10 +586,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 14.0
 			sub_hi = 118.0
 			sub_lo = 46.0
-			sub_gain = 0.94
+			sub_gain = 0.68
 			sub_decay = 22.0
 			rumble_fc = 152.0
-			rumble_gain = 0.74
+			rumble_gain = 0.44
 			rumble_decay = 12.5
 			tail_mix = 0.44
 			tail_decay = 7.0
@@ -605,14 +605,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.0011
 			nwave_ms = 1.10
 			nwave_gain = 0.28
-			crack_fc = 2450.0
-			crack_gain = 0.38
+			crack_fc = 2150.0
+			crack_gain = 0.36
 			crack_decay = 86.0
 			air_edge_gain = 0.14
-			bark_fc = 980.0
-			bark_gain = 0.52
+			bark_fc = 920.0
+			bark_gain = 0.56
 			bark_decay = 34.0
-			bark_q_damp = 1.12
+			bark_q_damp = 1.06
 			blast_fc_hi = 2350.0
 			blast_fc_lo = 275.0
 			blast_fc_decay = 27.0
@@ -622,14 +622,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 24.0
 			sub_hi = 116.0
 			sub_lo = 48.0
-			sub_gain = 0.76
+			sub_gain = 0.56
 			sub_decay = 30.0
 			rumble_fc = 148.0
-			rumble_gain = 0.42
+			rumble_gain = 0.30
 			rumble_decay = 23.0
 			is_silenced = true
-			vent_fc = 3600.0
-			vent_gain = 0.58
+			vent_fc = 3250.0
+			vent_gain = 0.66
 			vent_decay = 38.0
 			tail_mix = 0.15
 			tail_decay = 12.5
@@ -645,27 +645,27 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.00035
 			nwave_ms = 1.48
 			nwave_gain = 0.72
-			crack_fc = 3350.0
-			crack_gain = 1.12
+			crack_fc = 3300.0
+			crack_gain = 1.14
 			crack_decay = 66.0
-			air_edge_gain = 0.46
-			bark_fc = 1580.0
-			bark_gain = 1.20
-			bark_decay = 22.0
-			bark_q_damp = 0.86
+			air_edge_gain = 0.48
+			bark_fc = 1640.0
+			bark_gain = 1.42
+			bark_decay = 21.0
+			bark_q_damp = 0.74
 			blast_fc_hi = 4150.0
 			blast_fc_lo = 255.0
 			blast_fc_decay = 18.0
 			blast_drive = 3.45
 			blast_bias = 0.42
-			blast_gain = 1.14
+			blast_gain = 1.18
 			blast_decay = 14.5
 			sub_hi = 124.0
 			sub_lo = 46.0
-			sub_gain = 0.96
+			sub_gain = 0.88
 			sub_decay = 23.0
 			rumble_fc = 155.0
-			rumble_gain = 0.76
+			rumble_gain = 0.48
 			rumble_decay = 13.0
 			tail_mix = 0.42
 			tail_decay = 7.4
@@ -681,14 +681,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.0003
 			nwave_ms = 1.38
 			nwave_gain = 0.72
-			crack_fc = 4200.0
-			crack_gain = 1.22
+			crack_fc = 4750.0
+			crack_gain = 1.28
 			crack_decay = 60.0
-			air_edge_gain = 0.56
-			bark_fc = 1480.0
-			bark_gain = 0.98
+			air_edge_gain = 0.60
+			bark_fc = 1650.0
+			bark_gain = 1.04
 			bark_decay = 19.0
-			bark_q_damp = 0.88
+			bark_q_damp = 0.80
 			blast_fc_hi = 4550.0
 			blast_fc_lo = 295.0
 			blast_fc_decay = 16.0
@@ -698,10 +698,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 13.0
 			sub_hi = 126.0
 			sub_lo = 48.0
-			sub_gain = 0.84
+			sub_gain = 0.62
 			sub_decay = 23.0
 			rumble_fc = 158.0
-			rumble_gain = 0.66
+			rumble_gain = 0.42
 			rumble_decay = 12.0
 			tail_mix = 0.50
 			tail_decay = 6.2
@@ -726,14 +726,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.0003
 			nwave_ms = 1.75
 			nwave_gain = 0.82
-			crack_fc = 3150.0
-			crack_gain = 1.14
+			crack_fc = 3200.0
+			crack_gain = 1.16
 			crack_decay = 52.0
-			air_edge_gain = 0.48
-			bark_fc = 1020.0
-			bark_gain = 1.18
+			air_edge_gain = 0.50
+			bark_fc = 980.0
+			bark_gain = 1.22
 			bark_decay = 14.0
-			bark_q_damp = 0.88
+			bark_q_damp = 0.82
 			blast_fc_hi = 3900.0
 			blast_fc_lo = 200.0
 			blast_fc_decay = 12.5
@@ -743,10 +743,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 9.5
 			sub_hi = 112.0
 			sub_lo = 38.0
-			sub_gain = 1.20
+			sub_gain = 0.94
 			sub_decay = 18.0
 			rumble_fc = 136.0
-			rumble_gain = 0.96
+			rumble_gain = 0.68
 			rumble_decay = 8.6
 			tail_mix = 0.56
 			tail_decay = 5.0
@@ -767,14 +767,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.00028
 			nwave_ms = 2.00
 			nwave_gain = 0.92
-			crack_fc = 3550.0
-			crack_gain = 1.32
+			crack_fc = 3750.0
+			crack_gain = 1.36
 			crack_decay = 44.0
-			air_edge_gain = 0.58
-			bark_fc = 1100.0
-			bark_gain = 1.26
+			air_edge_gain = 0.62
+			bark_fc = 1140.0
+			bark_gain = 1.30
 			bark_decay = 11.2
-			bark_q_damp = 0.86
+			bark_q_damp = 0.80
 			blast_fc_hi = 4450.0
 			blast_fc_lo = 170.0
 			blast_fc_decay = 10.5
@@ -784,10 +784,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 7.4
 			sub_hi = 116.0
 			sub_lo = 34.0
-			sub_gain = 1.36
+			sub_gain = 1.24
 			sub_decay = 14.5
 			rumble_fc = 128.0
-			rumble_gain = 1.08
+			rumble_gain = 0.84
 			rumble_decay = 6.8
 			tail_mix = 0.66
 			tail_decay = 4.0
@@ -812,14 +812,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.00045
 			nwave_ms = 1.35
 			nwave_gain = 0.56
-			crack_fc = 2900.0
-			crack_gain = 0.86
+			crack_fc = 3150.0
+			crack_gain = 0.88
 			crack_decay = 72.0
-			air_edge_gain = 0.32
-			bark_fc = 1060.0
-			bark_gain = 0.98
+			air_edge_gain = 0.34
+			bark_fc = 1220.0
+			bark_gain = 1.02
 			bark_decay = 25.0
-			bark_q_damp = 0.94
+			bark_q_damp = 0.86
 			blast_fc_hi = 3350.0
 			blast_fc_lo = 250.0
 			blast_fc_decay = 20.0
@@ -829,10 +829,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 17.0
 			sub_hi = 114.0
 			sub_lo = 46.0
-			sub_gain = 0.86
+			sub_gain = 0.60
 			sub_decay = 26.0
 			rumble_fc = 148.0
-			rumble_gain = 0.68
+			rumble_gain = 0.44
 			rumble_decay = 15.0
 			tail_mix = 0.30
 			tail_decay = 9.0
@@ -848,14 +848,14 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			attack_s = 0.0004
 			nwave_ms = 1.55
 			nwave_gain = 0.68
-			crack_fc = 3000.0
-			crack_gain = 1.00
+			crack_fc = 2850.0
+			crack_gain = 1.02
 			crack_decay = 60.0
 			air_edge_gain = 0.40
-			bark_fc = 1180.0
-			bark_gain = 1.18
+			bark_fc = 1020.0
+			bark_gain = 1.22
 			bark_decay = 20.0
-			bark_q_damp = 0.88
+			bark_q_damp = 0.82
 			blast_fc_hi = 3650.0
 			blast_fc_lo = 210.0
 			blast_fc_decay = 16.0
@@ -865,10 +865,10 @@ static func generate_gunshot_by_key(key: String, seed_offset: int = 0) -> AudioS
 			blast_decay = 13.5
 			sub_hi = 110.0
 			sub_lo = 40.0
-			sub_gain = 1.10
+			sub_gain = 0.84
 			sub_decay = 20.0
 			rumble_fc = 138.0
-			rumble_gain = 0.88
+			rumble_gain = 0.62
 			rumble_decay = 12.0
 			tail_mix = 0.36
 			tail_decay = 7.6
@@ -961,21 +961,21 @@ static func _synth_ballistic_shot(
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = seed_val
 
-	# Bass-forward "thonk" tuning applied across all ballistic gunshots (zero pitch whine)
-	var eff_crack_gain: float = crack_gain * 1.02
-	var eff_air_edge_gain: float = air_edge_gain * 0.88
-	var eff_bark_gain: float = bark_gain * 1.02
-	var eff_blast_fc_lo: float = maxf(145.0, blast_fc_lo * 0.78)
-	var eff_blast_gain: float = blast_gain * 1.04
-	var eff_sub_gain: float = maxf(sub_gain * 1.28, 0.78 if is_silenced else 0.92)
-	var eff_sub_decay: float = maxf(11.5, sub_decay * 0.80)
-	var eff_rumble_fc: float = minf(rumble_fc * 1.05, 175.0)
-	var eff_rumble_gain: float = rumble_gain * 1.15
-	var eff_rumble_decay: float = maxf(7.5, rumble_decay * 0.84)
-	var thonk_fc: float = clampf(sub_hi * 1.42, 130.0, 188.0)
-	var thonk_gain: float = (0.52 if is_silenced else 0.68) * (0.85 + clampf(sub_gain, 0.45, 1.4) * 0.32)
-	var thonk_decay: float = maxf(16.0, eff_sub_decay * 1.28)
-	var eff_target_rms: float = target_rms * (1.12 if is_silenced else 1.06)
+	# Clean, Valorant-inspired tactical tuning: tight low end, crisp transients, distinct mid-band bark
+	var eff_crack_gain: float = crack_gain * 1.12
+	var eff_air_edge_gain: float = air_edge_gain * 1.05
+	var eff_bark_gain: float = bark_gain * 1.08
+	var eff_blast_fc_lo: float = maxf(240.0, blast_fc_lo * 1.12)
+	var eff_blast_gain: float = blast_gain * 0.90
+	var eff_sub_gain: float = sub_gain * (0.28 if is_silenced else 0.40)
+	var eff_sub_decay: float = maxf(18.0, sub_decay * 1.25)
+	var eff_rumble_fc: float = minf(rumble_fc, 145.0)
+	var eff_rumble_gain: float = rumble_gain * (0.26 if is_silenced else 0.36)
+	var eff_rumble_decay: float = maxf(13.0, rumble_decay * 1.22)
+	var thonk_fc: float = clampf(sub_hi * 1.85, 175.0, 260.0)
+	var thonk_gain: float = (0.14 if is_silenced else 0.22) * (0.65 + clampf(sub_gain, 0.35, 1.4) * 0.28)
+	var thonk_decay: float = maxf(24.0, eff_sub_decay * 1.38)
+	var eff_target_rms: float = target_rms * (0.94 if is_silenced else 0.96)
 
 	# Precompute Chamberlin 2-pole SVF coefficients (safely clamped f <= 0.65)
 	var f_crack: float = clampf(2.0 * sin(PI * crack_fc * dt), 0.02, 0.65)
@@ -989,12 +989,14 @@ static func _synth_ballistic_shot(
 	var f_blast_hi: float = clampf(2.0 * sin(PI * blast_fc_hi * dt), 0.02, 0.65)
 	var f_blast_lo: float = clampf(2.0 * sin(PI * eff_blast_fc_lo * dt), 0.012, 0.45)
 	var f_rumble: float = clampf(1.0 - exp(-TAU * eff_rumble_fc * dt), 0.005, 0.25)
-	var f_shelf: float = clampf(1.0 - exp(-TAU * 165.0 * dt), 0.005, 0.25)
+	# Gentle high-pass cutoff scaled by weapon weight so light guns stay crisp & heavy guns stay tight
+	var hp_fc: float = clampf(118.0 - sub_gain * 36.0, 62.0, 110.0)
+	var f_hp: float = clampf(exp(-TAU * hp_fc * dt), 0.95, 0.996)
 	var f_mech1: float = clampf(2.0 * sin(PI * mech1_fc * dt), 0.02, 0.65)
 	var f_mech2: float = clampf(2.0 * sin(PI * mech2_fc * dt), 0.02, 0.65)
 	var f_mech3: float = clampf(2.0 * sin(PI * mech3_fc * dt), 0.02, 0.65)
 	var bias_offset: float = tanh(blast_bias)
-	var sub_bias_offset: float = tanh(0.14)
+	var sub_bias_offset: float = tanh(0.10)
 	var nwave_dur_s: float = nwave_ms * 0.001
 	var inv_attack: float = 1.0 / maxf(attack_s, 0.0001)
 	var sub_hi_clamped: float = minf(sub_hi * 1.06, 145.0)
@@ -1052,8 +1054,8 @@ static func _synth_ballistic_shot(
 	var prev_w: float = 0.0
 	var rumble_lp: float = 0.0
 	var rumble_lp2: float = 0.0
-	var shelf_lp1: float = 0.0
-	var shelf_lp2: float = 0.0
+	var hp_prev_x: float = 0.0
+	var hp_prev_y: float = 0.0
 	var sub_mod_lp: float = 0.0
 	var sub_phase: float = 0.0
 	var scatter_hold: float = 0.0
@@ -1144,14 +1146,14 @@ static func _synth_ballistic_shot(
 				scatter_hold *= 0.82
 			scatter = scatter_hold * scatter_amt * env_scatter
 
-		# 3. Sub Chest Punch ("BOOM") — noise-modulated, 2-pole rumble + warm harmonic sub
+		# 3. Tight Sub Punch — controlled low-end tap, no muddy drone
 		rumble_lp += f_rumble * (pink - rumble_lp)
 		rumble_lp2 += f_rumble * (rumble_lp - rumble_lp2)
-		var rumble: float = rumble_lp2 * 3.2 * eff_rumble_gain * env_rumble
+		var rumble: float = rumble_lp2 * 1.35 * eff_rumble_gain * env_rumble
 		sub_mod_lp += 0.035 * (w - sub_mod_lp)
 		var inst_sub_f: float = sub_lo_clamped + sub_span * env_sub_f
 		sub_phase += TAU * inst_sub_f * (1.0 + sub_mod_lp * 0.22) * dt
-		var sub_kick: float = (tanh(sin(sub_phase) * 1.75 + 0.14) - sub_bias_offset) * env_sub * eff_sub_gain
+		var sub_kick: float = (tanh(sin(sub_phase) * 1.35 + 0.10) - sub_bias_offset) * env_sub * eff_sub_gain
 
 		# 4. Suppressor Air Vent (Ghost / Spectre / Phantom only)
 		var vent: float = 0.0
@@ -1214,10 +1216,11 @@ static func _synth_ballistic_shot(
 			mech += (m3_bp * 1.60 + air_edge * 0.28) * me3 * mech3_gain
 
 		var out: float = dry_core + wet + mech
-		# Warm 2-pole low-shelf boost (~165 Hz) for thick chest-slamming bass across all guns
-		shelf_lp1 += f_shelf * (out - shelf_lp1)
-		shelf_lp2 += f_shelf * (shelf_lp1 - shelf_lp2)
-		out += shelf_lp2 * 0.36
+		# Clean 1-pole high-pass to strip gross sub-bass mud and keep every gun tight
+		var hp_y: float = f_hp * (hp_prev_y + out - hp_prev_x)
+		hp_prev_x = out
+		hp_prev_y = hp_y
+		out = hp_y
 		samples[i] = out
 		sum_sq += out * out
 		var ax: float = absf(out)
@@ -1237,14 +1240,15 @@ static func _synth_ballistic_shot(
 		env_tail *= k_tail
 		env_scatter *= k_scatter
 
-	# Mastering: blend RMS target with generous transient headroom feeding _make_wav's soft limiter
+	# Mastering: preserve crisp transient snap feeding _make_wav's gentle soft limiter
 	var rms: float = sqrt(sum_sq / float(count))
-	var rms_scale: float = (eff_target_rms * 1.35) / maxf(rms, 0.001)
-	var peak_scale: float = 1.95 / peak
+	var rms_scale: float = (eff_target_rms * 1.25) / maxf(rms, 0.001)
+	var peak_scale: float = 1.45 / peak
 	var gain: float = minf(rms_scale, peak_scale)
-	var post_trim: float = 1.24 if is_silenced else 1.48
+	var post_trim: float = 0.94 if is_silenced else 1.04
+	var eff_drive: float = 0.92 + (drive_out - 1.0) * 0.45
 	for i: int in range(count):
-		samples[i] = tanh(samples[i] * gain * drive_out) * post_trim
+		samples[i] = tanh(samples[i] * gain * eff_drive) * post_trim
 
 	return _make_wav(samples, GUNSHOT_SAMPLE_RATE)
 
@@ -1360,7 +1364,7 @@ static func generate_reload() -> AudioStreamWAV:
 	return _make_wav(samples, GUNSHOT_SAMPLE_RATE)
 
 static func generate_footstep(seed_val: int) -> AudioStreamWAV:
-	var dur: float = 0.115
+	var dur: float = 0.13
 	var count: int = int(SAMPLE_RATE * dur)
 	var samples: PackedFloat32Array = PackedFloat32Array()
 	samples.resize(count)
@@ -1368,21 +1372,25 @@ static func generate_footstep(seed_val: int) -> AudioStreamWAV:
 	rng.seed = seed_val
 	var lp_scuff: float = 0.0
 	var lp_low: float = 0.0
+	var lp_air: float = 0.0
 	var phase: float = 0.0
 	var dt: float = 1.0 / float(SAMPLE_RATE)
-	var f_var: float = 1.0 + float((seed_val % 13) - 6) * 0.015
+	var f_var: float = 1.0 + float((seed_val % 17) - 8) * 0.018
 	for i: int in range(count):
 		var t: float = float(i) * dt
-		var attack: float = _smooth_attack(t, 0.004)
-		var env: float = exp(-t * 34.0) * attack
+		var attack: float = _smooth_attack(t, 0.0035)
+		var env: float = exp(-t * 32.0) * attack
 		var n: float = rng.randf_range(-1.0, 1.0)
-		lp_scuff += 0.22 * (n - lp_scuff)
-		lp_low += 0.06 * (n - lp_low)
-		var grit: float = (lp_scuff - lp_low) * 0.72
-		phase += TAU * (112.0 * f_var - 38.0 * minf(1.0, t * 14.0)) * dt
-		var heel: float = sin(phase) * exp(-t * 44.0) * 0.62
-		var toe_env: float = exp(-pow((t - 0.036) * 72.0, 2.0)) * 0.26
-		samples[i] = (grit + heel) * env + lp_scuff * toe_env
+		lp_scuff += 0.24 * (n - lp_scuff)
+		lp_low += 0.055 * (n - lp_low)
+		lp_air += 0.48 * (n - lp_air)
+		var grit: float = (lp_scuff - lp_low) * 0.78
+		var crisp: float = (lp_air - lp_scuff) * 0.22 * exp(-t * 68.0)
+		phase += TAU * (108.0 * f_var - 40.0 * minf(1.0, t * 14.0)) * dt
+		var heel: float = sin(phase) * exp(-t * 40.0) * 0.68
+		var toe_env: float = exp(-pow((t - 0.042) * 68.0, 2.0)) * 0.30
+		var toe: float = (lp_scuff * 0.85 + lp_low * 0.45) * toe_env
+		samples[i] = (grit + crisp + heel) * env + toe
 	return _make_wav(samples)
 
 static func generate_land() -> AudioStreamWAV:
@@ -1459,28 +1467,51 @@ static func generate_impact() -> AudioStreamWAV:
 	return _make_wav(samples, GUNSHOT_SAMPLE_RATE)
 
 static func generate_hit_confirm(is_headshot: bool) -> AudioStreamWAV:
-	var dur: float = 0.145 if is_headshot else 0.075
+	var dur: float = 0.185 if is_headshot else 0.075
 	var count: int = int(SAMPLE_RATE * dur)
 	var samples: PackedFloat32Array = PackedFloat32Array()
 	samples.resize(count)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 5511 if is_headshot else 5512
 	var phase: float = 0.0
+	var phase_m1: float = 0.0
+	var phase_m2: float = 0.0
+	var sizzle_hp: float = 0.0
+	var prev_noise: float = 0.0
 	var dt: float = 1.0 / float(SAMPLE_RATE)
 	for i: int in range(count):
 		var t: float = float(i) * dt
 		if is_headshot:
-			# Crisp warm tactical helmet "dink" — cuts clearly without piercing ears
-			var attack: float = _smooth_attack(t, 0.0018)
-			var env: float = exp(-t * 25.0) * attack
-			var click: float = rng.randf_range(-1.0, 1.0) * exp(-t * 170.0) * 0.24
-			var tone: float = (
-				sin(TAU * 1480.0 * t) * 0.48
-				+ sin(TAU * 2220.0 * t) * 0.24 * exp(-t * 32.0)
-				+ sin(TAU * 3330.0 * t) * 0.10 * exp(-t * 58.0)
-			)
-			var punch: float = sin(TAU * 240.0 * exp(-t * 18.0) * t) * exp(-t * 36.0) * 0.18
-			samples[i] = (tone * env + click + punch) * 0.88
+			# Crisp metallic spark-ricochet crack + subtle high spark sizzle tail
+			var attack: float = _smooth_attack(t, 0.0009)
+			var n: float = rng.randf_range(-1.0, 1.0)
+			# High-pass noise for metallic crack and spark fizz
+			var hp_n: float = n - prev_noise * 0.92
+			prev_noise = n
+			sizzle_hp = lerpf(sizzle_hp, hp_n, 0.55)
+
+			var snap_env: float = exp(-t * 145.0) * attack
+			var crack: float = hp_n * snap_env * 0.48
+
+			# Inharmonic metallic ping with fast downward deflection bend
+			var pitch_bend: float = 1.0 + 0.20 * exp(-t * 95.0)
+			phase_m1 += TAU * (1860.0 * pitch_bend) * dt
+			phase_m2 += TAU * (3040.0 * pitch_bend) * dt
+			var ring_env: float = exp(-t * 30.0) * attack
+			var ring: float = (
+				sin(phase_m1) * 0.34
+				+ sin(phase_m2) * 0.22 * exp(-t * 22.0)
+				+ sin(TAU * 4620.0 * t) * 0.11 * exp(-t * 54.0)
+			) * ring_env
+
+			# Fine crackling spark sizzle tail
+			var crackle_gate: float = 1.0 if rng.randf() > 0.72 else 0.18
+			var sizzle_env: float = exp(-t * 16.0) * _smooth_attack(t, 0.004)
+			var sizzle: float = sizzle_hp * sizzle_env * crackle_gate * 0.32
+
+			# Tight low-mid impact punch
+			var punch: float = sin(TAU * 260.0 * exp(-t * 24.0) * t) * exp(-t * 48.0) * 0.20
+			samples[i] = tanh((crack + ring + sizzle + punch) * 1.18) * 0.88
 		else:
 			# Punchy muted body tick
 			var attack: float = _smooth_attack(t, 0.0016)
@@ -1492,41 +1523,76 @@ static func generate_hit_confirm(is_headshot: bool) -> AudioStreamWAV:
 	return _make_wav(samples)
 
 static func generate_kill_chime(streak: int = 1) -> AudioStreamWAV:
-	# Restrained, musical, deeply satisfying kill confirmation across 1K–6K/ACE
+	# E minor kill banner progression: 1K=E4, 2K=F#4, 3K=G4, 4K=A4
+	# 5K+/Ace motif: E4 (grace) -> E4 (normal) [rest] E4 (grace) -> G4 (held)
 	var s: int = clampi(streak, 1, 6)
-	var dur: float = 0.46 if s < 5 else (0.58 if s == 5 else 0.66)
+	var is_ace: bool = s >= 5
+	var dur: float = 1.05 if not is_ace else (3.40 if s == 5 else 3.65)
 	var count: int = int(SAMPLE_RATE * dur)
 	var samples: PackedFloat32Array = PackedFloat32Array()
 	samples.resize(count)
-	var semis: PackedFloat32Array = PackedFloat32Array([0.0, 2.0, 4.0, 7.0, 9.0, 12.0])
-	var semi: float = semis[s - 1]
-	var base_f: float = 440.0 * pow(2.0, semi / 12.0)
-	var fifth_f: float = base_f * 1.4983 # near-just fifth for velvet resonance
-	var octave_f: float = base_f * 2.0
-	var phase_sub: float = 0.0
 	var dt: float = 1.0 / float(SAMPLE_RATE)
-	for i: int in range(count):
-		var t: float = float(i) * dt
-		var attack: float = _smooth_attack(t, 0.0045)
-		var env: float = exp(-t * (6.8 if s < 5 else 5.2)) * attack
-		# Soft tactile sub anchor
-		phase_sub += TAU * (112.0 * exp(-t * 16.0) + 58.0) * dt
-		var sub: float = sin(phase_sub) * exp(-t * 15.0) * 0.34
-		# Velvet glass-bell harmonic chord (warm, restrained, never shrill)
-		var pluck: float = sin(TAU * octave_f * t) * exp(-t * 28.0) * 0.14
-		var bell: float = (
-			sin(TAU * base_f * t) * 0.46
-			+ sin(TAU * fifth_f * t) * (0.20 if s < 4 else 0.25) * exp(-t * 1.8)
-			+ sin(TAU * octave_f * t) * 0.10 * exp(-t * 3.5)
-		) * env
-		# Subtle ascending harmonic tail exclusively for 5K/6K ACE
-		var ace_bloom: float = 0.0
-		if s >= 5 and t >= 0.065:
-			var t2: float = t - 0.065
-			var e2: float = exp(-t2 * 4.8) * _smooth_attack(t2, 0.008)
-			var ace_f: float = base_f * (1.25 if s == 5 else 1.5)
-			ace_bloom = (sin(TAU * ace_f * t2) * 0.20 + sin(TAU * ace_f * 2.0 * t2) * 0.07) * e2
-		samples[i] = (bell + pluck + sub + ace_bloom) * 0.90
+	# E4=329.63, F#4=369.99, G4=392.00, A4=440.00
+	var scale_freqs: PackedFloat32Array = PackedFloat32Array([329.6276, 369.9944, 391.9954, 440.0])
+	var phase_sub: float = 0.0
+	if not is_ace:
+		var base_f: float = scale_freqs[s - 1]
+		var octave_f: float = base_f * 2.0
+		var third_h_f: float = base_f * 3.0
+		for i: int in range(count):
+			var t: float = float(i) * dt
+			var attack: float = _smooth_attack(t, 0.0032)
+			var env: float = exp(-t * 2.9) * attack
+			# Grounded low tactile thump
+			phase_sub += TAU * (104.0 * exp(-t * 16.0) + 52.0) * dt
+			var sub: float = sin(phase_sub) * exp(-t * 11.5) * 0.36
+			# Focused, dark metallic-glass tone with sustained ring
+			var transient: float = sin(TAU * octave_f * t) * exp(-t * 28.0) * 0.14
+			var tone: float = (
+				sin(TAU * base_f * t) * 0.56
+				+ sin(TAU * octave_f * t) * 0.16 * exp(-t * 2.2)
+				+ sin(TAU * third_h_f * t) * 0.05 * exp(-t * 5.0)
+			) * env
+			samples[i] = (tone + transient + sub) * 0.90
+	else:
+		# Valorant-style Ace motif: E4 (grace) -> E4 (normal) [~0.5s rest] E4 (grace) -> G4 (quicker fade)
+		var note_starts: PackedFloat32Array = PackedFloat32Array([0.0, 0.110, 0.610, 0.720])
+		var note_freqs: PackedFloat32Array = PackedFloat32Array([329.6276, 329.6276, 329.6276, 391.9954])
+		var note_decays: PackedFloat32Array = PackedFloat32Array([9.0, 3.2, 9.0, 1.85 if s == 5 else 1.70])
+		var note_gains: PackedFloat32Array = PackedFloat32Array([0.74, 0.94, 0.78, 1.04])
+		var note_is_grace: Array[bool] = [true, false, true, false]
+		for i: int in range(count):
+			var t: float = float(i) * dt
+			var acc: float = 0.0
+			for n_idx: int in range(4):
+				var ns: float = note_starts[n_idx]
+				if t < ns:
+					continue
+				var tn: float = t - ns
+				var nf: float = note_freqs[n_idx]
+				var is_grace: bool = note_is_grace[n_idx]
+				var is_final: bool = n_idx == 3
+				var att: float = _smooth_attack(tn, 0.0025 if is_grace else 0.0032)
+				var n_env: float = exp(-tn * note_decays[n_idx]) * att
+				var ng: float = note_gains[n_idx]
+				# Subtle sub anchor (analytic phase integral), lighter on grace notes, deeper on final G4
+				var sub_f0: float = 112.0 if is_final else 98.0
+				var sub_end: float = 55.0 if is_final else 49.0
+				var sub_phase: float = TAU * (sub_end * tn + (sub_f0 / 17.0) * (1.0 - exp(-tn * 17.0)))
+				var sub_amp: float = 0.14 if is_grace else (0.36 if is_final else 0.25)
+				var sub_dec: float = 14.0 if is_grace else (4.2 if is_final else 7.5)
+				var n_sub: float = sin(sub_phase) * exp(-tn * sub_dec) * sub_amp
+				var n_trans: float = sin(TAU * nf * 2.0 * tn) * exp(-tn * (28.0 if is_grace else 20.0)) * (0.10 if is_grace else 0.14)
+				var n_tone: float = (
+					sin(TAU * nf * tn) * 0.56
+					+ sin(TAU * nf * 2.0 * tn) * 0.16 * exp(-tn * (4.0 if is_grace else 1.2))
+					+ sin(TAU * nf * 3.0 * tn) * 0.048 * exp(-tn * (7.0 if is_grace else 2.8))
+				) * n_env
+				# Subtle dark G3 undertone on the final G4 payoff
+				if is_final:
+					n_tone += sin(TAU * 196.0 * tn) * 0.15 * exp(-tn * 1.95) * att
+				acc += (n_tone + n_trans + n_sub) * ng
+			samples[i] = acc * 0.88
 	return _make_wav(samples)
 
 static func generate_beep(freq: float, dur: float, gain: float = 0.65) -> AudioStreamWAV:
@@ -1664,14 +1730,21 @@ static func generate_round_banner(is_victory: bool) -> AudioStreamWAV:
 	return _make_wav(samples)
 
 static func generate_ui_click() -> AudioStreamWAV:
-	var dur: float = 0.042
+	var dur: float = 0.048
 	var count: int = int(SAMPLE_RATE * dur)
 	var samples: PackedFloat32Array = PackedFloat32Array()
 	samples.resize(count)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 6103
+	var lp: float = 0.0
 	for i: int in range(count):
 		var t: float = float(i) / float(SAMPLE_RATE)
-		var env: float = exp(-t * 115.0) * _smooth_attack(t, 0.0018)
-		samples[i] = (sin(TAU * 980.0 * t) * 0.28 + sin(TAU * 1960.0 * t) * 0.09) * env
+		var env: float = exp(-t * 105.0) * _smooth_attack(t, 0.0022)
+		var n: float = rng.randf_range(-1.0, 1.0)
+		lp += 0.35 * (n - lp)
+		var tone: float = sin(TAU * 820.0 * t) * 0.26 + sin(TAU * 1640.0 * t) * 0.07
+		var tactile: float = lp * exp(-t * 210.0) * 0.16
+		samples[i] = (tone + tactile) * env
 	return _make_wav(samples)
 
 static func generate_buy_open() -> AudioStreamWAV:
@@ -1943,3 +2016,437 @@ static func generate_obj_explosion() -> AudioStreamWAV:
 		var snap: float = sin(phase_snap) * exp(-t * 11.5) * 0.36
 		samples[i] = tanh((sub + roar + snap) * 1.18) * 0.94
 	return _make_wav(samples)
+
+static func generate_round_start() -> AudioStreamWAV:
+	# Crisp authoritative tactical match-live horn & warm sub anchor
+	var dur: float = 0.72
+	var count: int = int(SAMPLE_RATE * dur)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+	var dt: float = 1.0 / float(SAMPLE_RATE)
+	var phase_sub: float = 0.0
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 9411
+	var lp: float = 0.0
+	for i: int in range(count):
+		var t: float = float(i) * dt
+		var attack: float = _smooth_attack(t, 0.008)
+		var env: float = exp(-t * 3.8) * attack
+		phase_sub += TAU * (65.41 + 48.0 * exp(-t * 14.0)) * dt
+		var sub: float = tanh(sin(phase_sub) * 1.35) * exp(-t * 5.2) * 0.44
+		# Warm fifth power chord with soft detuned shimmer
+		var f1: float = 261.63 # C4
+		var f2: float = 392.00 # G4
+		var f3: float = 523.25 # C5
+		var chord: float = (
+			sin(TAU * f1 * t) * 0.26
+			+ sin(TAU * (f1 * 1.004) * t) * 0.14
+			+ sin(TAU * f2 * t) * 0.22
+			+ sin(TAU * f3 * t) * 0.14 * exp(-t * 2.2)
+		) * env
+		var n: float = rng.randf_range(-1.0, 1.0)
+		lp += 0.18 * (n - lp)
+		var hit: float = lp * exp(-t * 38.0) * attack * 0.26
+		samples[i] = (sub + chord + hit) * 0.90
+	return _make_wav(samples)
+
+static func generate_obj_beep(freq: float = 1320.0, dur: float = 0.09, gain: float = 0.62) -> AudioStreamWAV:
+	var count: int = int(SAMPLE_RATE * dur)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(count)
+	for i: int in range(count):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var attack: float = _smooth_attack(t, 0.0025)
+		var env: float = exp(-t * 34.0) * attack
+		var fade_out: float = minf(1.0, (dur - t) / 0.012)
+		var body: float = (
+			sin(TAU * freq * t) * 0.56
+			+ sin(TAU * freq * 1.5 * t) * 0.16 * exp(-t * 22.0)
+			+ sin(TAU * freq * 2.0 * t) * 0.12 * exp(-t * 42.0)
+		)
+		var transient: float = sin(TAU * freq * 0.5 * t) * exp(-t * 68.0) * 0.18
+		samples[i] = (body + transient) * env * fade_out * gain
+	return _make_wav(samples)
+
+static func _make_wav_stereo_loop(left: PackedFloat32Array, right: PackedFloat32Array, sample_rate: int = SAMPLE_RATE) -> AudioStreamWAV:
+	var n: int = mini(left.size(), right.size())
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sample_rate
+	wav.stereo = true
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = n
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(n * 4)
+	# Crossfade tail into head for a click-free seamless loop
+	var xfade: int = mini(int(float(sample_rate) * 0.25), n / 8)
+	var inv_xf: float = 1.0 / maxf(1.0, float(xfade))
+	for i: int in range(n):
+		var sl: float = left[i]
+		var sr: float = right[i]
+		if i < xfade:
+			var w: float = float(i) * inv_xf
+			var tail_i: int = n - xfade + i
+			sl = lerpf(left[tail_i], sl, w)
+			sr = lerpf(right[tail_i], sr, w)
+		sl = clampf(tanh(sl * 1.02) * 0.90, -1.0, 1.0)
+		sr = clampf(tanh(sr * 1.02) * 0.90, -1.0, 1.0)
+		var vl: int = int(sl * 32767.0)
+		if vl < 0:
+			vl += 65536
+		var vr: int = int(sr * 32767.0)
+		if vr < 0:
+			vr += 65536
+		var o: int = i * 4
+		data[o] = vl & 0xFF
+		data[o + 1] = (vl >> 8) & 0xFF
+		data[o + 2] = vr & 0xFF
+		data[o + 3] = (vr >> 8) & 0xFF
+	wav.data = data
+	return wav
+
+static func generate_lobby_music() -> AudioStreamWAV:
+	return _synth_street_theme("lobby")
+
+static func generate_mode_music(variant: String) -> AudioStreamWAV:
+	return _synth_street_theme(variant)
+
+static func generate_preround_music() -> AudioStreamWAV:
+	return _synth_street_theme("preround")
+
+static func _synth_street_theme(variant: String) -> AudioStreamWAV:
+	# Unified dark, courageous, bass-heavy street-level electronic/hip-hop/pop/global motif engine.
+	# Shared key: F minor / F Phrygian (understated heroic tension) at 94 BPM (4 bars = 10.21s loop).
+	var sr: int = SAMPLE_RATE
+	var dt: float = 1.0 / float(sr)
+	var bpm: float = 94.0
+	var is_preround: bool = (variant == "preround")
+	var seed_val: int = 8801
+	var bass_drive: float = 1.85
+	var pad_cut_base: float = 0.085
+	var pad_cut_sway: float = 0.075
+	var kick_gain: float = 0.44
+	var snare_gain: float = 0.24
+	var hat_gain: float = 0.095
+	var perc_gain: float = 0.16
+	var lead_gain: float = 0.20
+	var lead_decay: float = 7.2
+	var lead_mode: int = 0 # 0=koto/pluck, 1=brass-stab, 2=pop-synth, 3=kalimba, 4=gritty-lead, 5=rhodes-bell, 6=preround-tick
+
+	# Per-mode rhythmic DNA & heroic motif (16 steps per bar, 4 bars = 64 steps; 0 = rest, >0 = Hz)
+	var kick_pat: PackedInt32Array = PackedInt32Array([1,0,0,0, 0,0,1,0, 1,0,0,1, 0,0,0,0])
+	var snare_pat: PackedInt32Array = PackedInt32Array([0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0])
+	var hat_pat: PackedInt32Array = PackedInt32Array([1,0,1,0, 1,0,1,1, 1,0,1,0, 1,1,1,1])
+	var perc_pat: PackedInt32Array = PackedInt32Array([0,0,1,0, 0,1,0,0, 0,0,1,0, 0,0,1,0]) # global dembow/afro pocket
+	var bass_pat: PackedInt32Array = PackedInt32Array([1,0,0,1, 0,0,1,0, 1,0,0,0, 0,0,1,0])
+
+	# F minor / Phrygian heroic roots (F1, Db1, Eb1, C1)
+	var bar_roots: PackedFloat32Array = PackedFloat32Array([43.65, 34.65, 38.89, 32.70])
+	var bar_chords: Array = [
+		[174.61, 207.65, 261.63, 311.13], # Fm7
+		[138.59, 174.61, 207.65, 261.63], # Dbmaj7
+		[155.56, 196.00, 233.08, 277.18], # Eb7
+		[130.81, 155.56, 196.00, 246.94], # Cm7 (courageous pull back to Fm)
+	]
+
+	# F4=349.23, Gb4=369.99, Ab4=415.30, Bb4=466.16, C5=523.25, Db5=554.37, Eb5=622.25, F5=698.46
+	var motif_notes: PackedFloat32Array = PackedFloat32Array([
+		349.23, 0.0, 0.0, 415.30, 523.25, 0.0, 415.30, 0.0,
+		0.0, 0.0, 369.99, 0.0, 349.23, 0.0, 0.0, 0.0,
+	])
+
+	match variant:
+		"mode_competitive":
+			# High-stakes DEFUSE hero theme: bold understated brass-stab motif + driving double-kick
+			seed_val = 8813
+			bpm = 96.0
+			bass_drive = 2.05
+			pad_cut_base = 0.095
+			kick_pat = PackedInt32Array([1,0,0,1, 0,0,1,0, 1,0,1,0, 0,0,1,0])
+			hat_pat = PackedInt32Array([1,1,1,0, 1,0,1,1, 1,1,1,0, 1,1,1,1])
+			perc_pat = PackedInt32Array([0,0,1,0, 0,1,0,1, 0,0,1,0, 0,1,0,0])
+			lead_mode = 1
+			lead_gain = 0.24
+			lead_decay = 4.6
+			motif_notes = PackedFloat32Array([
+				349.23, 0.0, 0.0, 0.0, 523.25, 0.0, 554.37, 0.0,
+				523.25, 0.0, 415.30, 0.0, 369.99, 0.0, 349.23, 0.0,
+			])
+		"mode_quickplay":
+			# Sleek futuristic pop-synth arpeggio + bouncy afrobeats groove
+			seed_val = 8821
+			bpm = 100.0
+			bass_drive = 1.75
+			pad_cut_base = 0.11
+			kick_pat = PackedInt32Array([1,0,0,0, 0,0,1,0, 1,0,0,0, 0,0,1,0])
+			perc_pat = PackedInt32Array([0,0,1,0, 0,0,1,0, 0,1,0,0, 1,0,1,0])
+			hat_pat = PackedInt32Array([1,0,1,1, 1,0,1,0, 1,0,1,1, 1,1,1,0])
+			lead_mode = 2
+			lead_gain = 0.18
+			lead_decay = 8.5
+			motif_notes = PackedFloat32Array([
+				523.25, 0.0, 622.25, 0.0, 698.46, 0.0, 523.25, 0.0,
+				466.16, 0.0, 523.25, 415.30, 0.0, 349.23, 415.30, 0.0,
+			])
+		"mode_skirmish":
+			# Close-quarters gritty kalimba/percussive riff + tight swung snare ghosts
+			seed_val = 8837
+			bpm = 92.0
+			bass_drive = 2.15
+			pad_cut_base = 0.075
+			snare_pat = PackedInt32Array([0,0,0,0, 1,0,0,1, 0,0,0,0, 1,0,1,0])
+			perc_pat = PackedInt32Array([0,1,0,0, 0,0,1,0, 0,1,0,1, 0,0,1,0])
+			bass_pat = PackedInt32Array([1,0,1,0, 0,0,1,0, 1,0,0,1, 0,1,0,0])
+			lead_mode = 3
+			lead_gain = 0.22
+			lead_decay = 9.5
+			motif_notes = PackedFloat32Array([
+				349.23, 0.0, 415.30, 349.23, 0.0, 466.16, 0.0, 415.30,
+				349.23, 0.0, 369.99, 0.0, 311.13, 0.0, 349.23, 0.0,
+			])
+		"mode_deathmatch":
+			# Urgent street-fight energy: heavy distorted bass + driving 16th hats + stabbing lead
+			seed_val = 8849
+			bpm = 104.0
+			bass_drive = 2.65
+			pad_cut_base = 0.09
+			kick_pat = PackedInt32Array([1,0,0,1, 0,0,1,0, 1,0,1,0, 0,1,0,0])
+			hat_pat = PackedInt32Array([1,1,1,1, 1,1,1,1, 1,1,1,1, 1,1,1,1])
+			hat_gain = 0.08
+			perc_pat = PackedInt32Array([0,0,1,0, 0,1,0,0, 0,0,1,1, 0,1,0,0])
+			bass_pat = PackedInt32Array([1,0,1,0, 1,0,1,0, 1,0,1,1, 0,1,0,0])
+			lead_mode = 4
+			lead_gain = 0.21
+			lead_decay = 6.2
+			motif_notes = PackedFloat32Array([
+				349.23, 369.99, 0.0, 349.23, 0.0, 523.25, 0.0, 369.99,
+				349.23, 0.0, 369.99, 0.0, 415.30, 0.0, 349.23, 0.0,
+			])
+		"mode_practice":
+			# Focused late-night studio beat: understated half-time pocket + warm bell chords
+			seed_val = 8861
+			bpm = 86.0
+			bass_drive = 1.45
+			pad_cut_base = 0.072
+			kick_pat = PackedInt32Array([1,0,0,0, 0,0,0,0, 0,0,1,0, 0,0,0,0])
+			snare_pat = PackedInt32Array([0,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0])
+			hat_pat = PackedInt32Array([1,0,0,0, 1,0,1,0, 1,0,0,0, 1,0,1,0])
+			perc_pat = PackedInt32Array([0,0,0,0, 0,0,1,0, 0,0,0,0, 0,0,1,0])
+			bass_pat = PackedInt32Array([1,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0])
+			snare_gain = 0.16
+			perc_gain = 0.11
+			lead_mode = 5
+			lead_gain = 0.19
+			lead_decay = 3.8
+			motif_notes = PackedFloat32Array([
+				523.25, 0.0, 0.0, 0.0, 415.30, 0.0, 0.0, 0.0,
+				466.16, 0.0, 0.0, 0.0, 349.23, 0.0, 0.0, 0.0,
+			])
+		"preround":
+			# Buy-phase tension: sparser locked-in 808 pulse + crisp clock-tick hats
+			seed_val = 8893
+			bpm = 108.0
+			bass_drive = 2.0
+			pad_cut_base = 0.068
+			pad_cut_sway = 0.085
+			kick_pat = PackedInt32Array([1,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0])
+			snare_pat = PackedInt32Array([0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,1,0])
+			snare_gain = 0.10
+			hat_pat = PackedInt32Array([1,0,1,0, 1,0,1,0, 1,0,1,0, 1,0,1,1])
+			hat_gain = 0.075
+			perc_pat = PackedInt32Array([0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0])
+			perc_gain = 0.12
+			bass_pat = PackedInt32Array([1,0,1,0, 1,0,1,0, 1,0,1,0, 1,0,1,0])
+			lead_mode = 6
+			lead_gain = 0.12
+			lead_decay = 16.0
+			motif_notes = PackedFloat32Array([
+				349.23, 0.0, 0.0, 0.0, 523.25, 0.0, 0.0, 0.0,
+				349.23, 0.0, 0.0, 0.0, 369.99, 0.0, 0.0, 0.0,
+			])
+
+	var beat_s: float = 60.0 / bpm
+	var step_s: float = beat_s * 0.25 # 16th note
+	var bar_s: float = beat_s * 4.0
+	var total_s: float = bar_s * 4.0
+	var n: int = int(float(sr) * total_s)
+	var step_samples: int = maxi(1, int(float(sr) * step_s))
+	var left: PackedFloat32Array = PackedFloat32Array()
+	var right: PackedFloat32Array = PackedFloat32Array()
+	left.resize(n)
+	right.resize(n)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = seed_val
+
+	var ph_kick: float = 0.0
+	var ph_808: float = 0.0
+	var ph_perc: float = 0.0
+	var ph_p0: float = 0.0
+	var ph_p1: float = 0.0
+	var ph_p2: float = 0.0
+	var ph_p3: float = 0.0
+	var ph_lead: float = 0.0
+	var ph_lead2: float = 0.0
+	var sn_lp: float = 0.0
+	var hat_lp: float = 0.0
+	var pad_lp_l: float = 0.0
+	var pad_lp_r: float = 0.0
+	var master_lp_l: float = 0.0
+	var master_lp_r: float = 0.0
+
+	var last_step: int = -1
+	var step_t: float = 0.0
+	var kick_t: float = 10.0
+	var snare_t: float = 10.0
+	var hat_t: float = 10.0
+	var perc_t: float = 10.0
+	var bass_t: float = 10.0
+	var lead_t: float = 10.0
+	var lead_freq: float = 349.23
+	var bass_freq: float = 43.65
+	var perc_freq: float = 185.0
+	var sidechain: float = 1.0
+	var bar_idx: int = 0
+	var bar_t: float = 0.0
+	var hat_vel: float = 1.0
+
+	for i: int in range(n):
+		var t: float = float(i) * dt
+		var step_global: int = i / step_samples
+		if step_global != last_step:
+			last_step = step_global
+			step_t = 0.0
+			var step_in_bar: int = step_global % 16
+			bar_idx = mini(3, (step_global / 16) % 4)
+			var root: float = bar_roots[bar_idx]
+			if kick_pat[step_in_bar] == 1:
+				kick_t = 0.0
+				ph_kick = 0.0
+				sidechain = 0.28 # tight hip-hop ducking pump
+			if snare_pat[step_in_bar] == 1:
+				snare_t = 0.0
+			if hat_pat[step_in_bar] == 1:
+				hat_t = 0.0
+				hat_vel = 1.0 if (step_in_bar % 4 == 0) else (0.58 if (step_in_bar % 2 == 0) else 0.78)
+			if perc_pat[step_in_bar] == 1:
+				perc_t = 0.0
+				ph_perc = 0.0
+				# Alternate global pitched hand-drum rim/tom notes
+				perc_freq = 233.08 if (step_in_bar % 8 < 4) else 174.61
+			if bass_pat[step_in_bar] == 1:
+				bass_t = 0.0
+				bass_freq = root
+			var m_f: float = motif_notes[step_in_bar]
+			if m_f > 0.0:
+				# Slight heroic octave lift on bar 2/3 for understated narrative progression
+				var oct: float = 1.0 if (bar_idx == 0 or bar_idx == 3) else (1.0 if variant == "mode_competitive" else 1.0)
+				lead_freq = m_f * oct
+				if bar_idx == 2 and variant != "preround":
+					lead_freq *= 1.12246 # subtle courageous lift in bar 3
+				lead_t = 0.0
+		else:
+			step_t += dt
+
+		bar_t = fmod(t, bar_s)
+		kick_t += dt
+		snare_t += dt
+		hat_t += dt
+		perc_t += dt
+		bass_t += dt
+		lead_t += dt
+		sidechain = minf(1.0, sidechain + dt * 3.8)
+
+		var w: float = rng.randf_range(-1.0, 1.0)
+
+		# 1. Punchy street-level kick
+		var kick_sig: float = 0.0
+		if kick_t < 0.24:
+			var kf: float = 46.0 + 135.0 * exp(-kick_t * 32.0)
+			ph_kick += TAU * kf * dt
+			kick_sig = tanh(sin(ph_kick) * 1.55) * exp(-kick_t * 15.0) * _smooth_attack(kick_t, 0.002) * kick_gain
+
+		# 2. Heavy dark saturated 808 sub-bass
+		var b_sig: float = 0.0
+		if bass_t < 0.9:
+			var b_pitch: float = bass_freq * (1.0 + 0.45 * exp(-bass_t * 28.0))
+			ph_808 += TAU * b_pitch * dt
+			var b_env: float = _smooth_attack(bass_t, 0.008) * exp(-bass_t * (3.6 if is_preround else 2.6))
+			b_sig = tanh((sin(ph_808) * 0.85 + sin(ph_808 * 2.0) * 0.18) * bass_drive) * b_env * 0.34
+
+		# 3. Tight dry hip-hop snare / clap
+		var sn_l: float = 0.0
+		var sn_r: float = 0.0
+		if snare_t < 0.22:
+			sn_lp += 0.38 * (w - sn_lp)
+			var sn_body: float = sin(TAU * (182.0 - 52.0 * minf(1.0, snare_t * 20.0)) * snare_t) * exp(-snare_t * 28.0) * 0.55
+			var sn_snap: float = (w - sn_lp * 0.5) * exp(-snare_t * 24.0) * 0.72
+			var clap_echo: float = (w - sn_lp * 0.4) * exp(-pow((snare_t - 0.011) * 130.0, 2.0)) * 0.38
+			sn_l = (sn_body + sn_snap + clap_echo * 0.85) * snare_gain
+			sn_r = (sn_body + sn_snap + clap_echo * 1.15) * snare_gain
+
+		# 4. Crisp trap/hip-hop hi-hats
+		var hat_sig: float = 0.0
+		if hat_t < 0.09:
+			hat_lp += 0.58 * (w - hat_lp)
+			hat_sig = (w - hat_lp) * exp(-hat_t * 64.0) * hat_vel * hat_gain
+
+		# 5. Global pitched hand-drum / rim accent (tabla/dembow pocket)
+		var perc_sig: float = 0.0
+		if perc_t < 0.14:
+			var pf: float = perc_freq * (1.0 + 0.55 * exp(-perc_t * 48.0))
+			ph_perc += TAU * pf * dt
+			perc_sig = (sin(ph_perc) * 0.72 + (w - hat_lp) * 0.28) * exp(-perc_t * 26.0) * _smooth_attack(perc_t, 0.002) * perc_gain
+
+		# 6. Dark understated courageous brass-pad chords
+		var chord: Array = bar_chords[bar_idx]
+		ph_p0 += TAU * float(chord[0]) * dt
+		ph_p1 += TAU * float(chord[1]) * dt
+		ph_p2 += TAU * float(chord[2]) * dt
+		ph_p3 += TAU * float(chord[3]) * dt
+		var pad_env: float = _smooth_attack(bar_t, 0.16) * (0.78 + 0.22 * sin(TAU * t / total_s)) * sidechain
+		var raw_pl: float = (sin(ph_p0 * 0.996) * 0.28 + sin(ph_p1) * 0.20 + sin(ph_p2 * 1.004) * 0.18 + sin(ph_p3 * 0.998) * 0.12) * pad_env
+		var raw_pr: float = (sin(ph_p0 * 1.004) * 0.28 + sin(ph_p1 * 0.997) * 0.20 + sin(ph_p2) * 0.18 + sin(ph_p3 * 1.003) * 0.12) * pad_env
+		var lfo: float = 0.5 + 0.5 * sin(TAU * t / total_s)
+		var p_cut: float = pad_cut_base + pad_cut_sway * lfo
+		pad_lp_l += p_cut * (raw_pl - pad_lp_l)
+		pad_lp_r += p_cut * (raw_pr - pad_lp_r)
+
+		# 7. Mode-specific heroic motif voice
+		var ld_l: float = 0.0
+		var ld_r: float = 0.0
+		if lead_t < 0.95:
+			ph_lead += TAU * lead_freq * dt
+			ph_lead2 += TAU * (lead_freq * 1.005) * dt
+			var le: float = _smooth_attack(lead_t, 0.005 if lead_mode != 1 else 0.022) * exp(-lead_t * lead_decay)
+			var l_raw: float = 0.0
+			match lead_mode:
+				1: # Heroic understated brass-stab
+					l_raw = tanh((sin(ph_lead) * 0.55 + sin(ph_lead2) * 0.45 + sin(ph_lead * 2.0) * 0.25) * 1.65) * le * 0.85
+				2: # Sleek futuristic pop-synth pluck
+					l_raw = (sin(ph_lead) * 0.62 + sin(ph_lead * 2.0) * 0.28 * exp(-lead_t * 11.0) + sin(ph_lead * 3.0) * 0.10 * exp(-lead_t * 18.0)) * le
+				3: # Global kalimba / wood-synth riff
+					l_raw = (sin(ph_lead) * 0.72 + sin(ph_lead * 2.0) * 0.22 * exp(-lead_t * 22.0)) * le
+				4: # Gritty urgent street-fight lead
+					l_raw = tanh((sin(ph_lead) * 0.6 + sin(ph_lead * 1.5) * 0.35 + sin(ph_lead * 2.0) * 0.35) * 2.1) * le * 0.72
+				5: # Warm studio Rhodes/bell chordal tone
+					l_raw = (sin(ph_lead) * 0.58 + sin(ph_lead * 1.498) * 0.26 + sin(ph_lead * 2.0) * 0.14) * le * 0.88
+				6: # Subtle preround clock-pulse ping
+					l_raw = (sin(ph_lead * 2.0) * 0.65 + sin(ph_lead * 3.0) * 0.20) * le
+				_: # Lobby koto/plucked global string anthem
+					l_raw = (sin(ph_lead) * 0.60 + sin(ph_lead * 2.0) * 0.30 * exp(-lead_t * 14.0) + sin(ph_lead2 * 0.5) * 0.20) * le
+			l_raw *= lead_gain * (0.65 + 0.35 * sidechain)
+			var pan: float = 0.5 + 0.24 * sin(t * 1.7)
+			ld_l = l_raw * (1.0 - pan * 0.35)
+			ld_r = l_raw * (0.65 + pan * 0.35)
+
+		# Mix with warm master glue
+		var mix_l: float = kick_sig + b_sig + sn_l + hat_sig * 0.82 + perc_sig * 1.05 + pad_lp_l * 0.62 + ld_l
+		var mix_r: float = kick_sig + b_sig + sn_r + hat_sig * 1.08 + perc_sig * 0.78 + pad_lp_r * 0.62 + ld_r
+		master_lp_l += 0.42 * (mix_l - master_lp_l)
+		master_lp_r += 0.42 * (mix_r - master_lp_r)
+		left[i] = master_lp_l
+		right[i] = master_lp_r
+
+	return _make_wav_stereo_loop(left, right, sr)

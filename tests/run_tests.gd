@@ -133,10 +133,17 @@ func _test_weapon_controller() -> void:
 			_check(is_equal_approx(wc.recoil_offset.x, v_first_kick) and is_equal_approx(wc.recoil_offset.y, 0.0), "Vandal 2nd shot holds recoil_offset flat at first-shot kick")
 	_check(wc.recoil_offset.x > v_first_kick, "Recoil shifts aim offset further upward after Vandal's 3rd shot")
 
-	# Reload check (account for 3 shots fired above)
+	# Reload check (account for 3 shots fired above) + block ADS/scope while reloading
+	wc.step(1.0 / 60.0, false, true, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 1)
+	_check(wc.is_ads, "Vandal can ADS before reloading")
 	wc.start_reload()
+	_check(not wc.is_ads and not wc.is_scoped and wc.zoom_level == 0, "Starting reload cancels ADS")
+	var ads_during_reload: bool = false
 	for _i: int in range(180):
-		wc.step(1.0 / 60.0, false, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 1)
+		wc.step(1.0 / 60.0, false, _i == 2 or _i == 10, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 1)
+		if wc.reload_timer > 0.0 and (wc.is_ads or wc.is_scoped or wc.zoom_level > 0):
+			ads_during_reload = true
+	_check(not ads_during_reload, "ADS/scope is blocked while reloading")
 	_check(wc.mag == vandal.magazine_size and wc.reserve == vandal.reserve_ammo - 3, "Reload refills mag from reserve")
 
 	# Knife left-click vs right-click cadence & fired signal flag
@@ -357,21 +364,47 @@ func _test_inventory() -> void:
 
 func _test_settings_persistence() -> void:
 	var tmp_path: String = "user://test_settings_tmp.cfg"
-	SettingsManager.mouse_sensitivity = 0.0033
+	SettingsManager.mouse_sensitivity = 0.314
 	SettingsManager.fov = 96.0
 	SettingsManager.crosshair_size = 11.0
 	SettingsManager.crosshair_movement_error = false
 	SettingsManager.crosshair_movement_error_mult = 1.6
 	SettingsManager.set_enemy_highlight_color("purple")
 	SettingsManager.save_settings(tmp_path)
-	SettingsManager.mouse_sensitivity = 0.0011
+	SettingsManager.mouse_sensitivity = 1.25
 	SettingsManager.fov = 75.0
 	SettingsManager.crosshair_movement_error = true
 	SettingsManager.crosshair_movement_error_mult = 0.5
 	SettingsManager.set_enemy_highlight_color("red")
 	SettingsManager.load_settings(tmp_path)
-	_check(is_equal_approx(SettingsManager.mouse_sensitivity, 0.0033) and is_equal_approx(SettingsManager.fov, 103.0) and not SettingsManager.crosshair_movement_error and is_equal_approx(SettingsManager.crosshair_movement_error_mult, 1.6), "Settings persist across save/load and FOV stays locked at 103°")
+	_check(is_equal_approx(SettingsManager.mouse_sensitivity, 0.314) and is_equal_approx(SettingsManager.fov, 103.0) and not SettingsManager.crosshair_movement_error and is_equal_approx(SettingsManager.crosshair_movement_error_mult, 1.6), "Settings persist across save/load and FOV stays locked at 103°")
 	_check(SettingsManager.enemy_highlight_color == "purple" and SettingsManager.get_enemy_highlight_color().b > SettingsManager.get_enemy_highlight_color().g, "Enemy highlight color persists across save/load (purple)")
+
+	# Verify Valorant sensitivity scale mechanics (0.07 deg/count at 1.0, range 0.01..10.000, default 0.4)
+	_check(is_equal_approx(SettingsManager.VALORANT_SENS_DEFAULT, 0.4) and is_equal_approx(SettingsManager.VALORANT_YAW_DEG, 0.07), "Valorant sensitivity defaults to 0.4 with 0.07° yaw constant")
+	SettingsManager.mouse_sensitivity = 1.0
+	_check(is_equal_approx(rad_to_deg(SettingsManager.get_mouse_look_radians_per_count()), 0.07), "At sensitivity 1.0, camera rotates exactly 0.07° per mouse count")
+	SettingsManager.mouse_sensitivity = 0.4
+	var cm_per_360: float = 360.0 / (rad_to_deg(SettingsManager.get_mouse_look_radians_per_count()) * 800.0) * 2.54
+	_check(absf(cm_per_360 - (13062.86 / (800.0 * 0.4))) < 0.01, "cm/360° matches Valorant formula (%.2f cm at 800 DPI, 0.4 sens)" % cm_per_360)
+	_check(is_equal_approx(SettingsManager.normalize_mouse_sensitivity(0.001), 0.01) and is_equal_approx(SettingsManager.normalize_mouse_sensitivity(25.0), 10.0), "Sensitivity clamps to [0.01, 10.0]")
+	_check(is_equal_approx(SettingsManager.normalize_mouse_sensitivity(0.3149), 0.315), "Sensitivity rounds to three decimal places")
+
+	# Verify legacy radian-per-count settings migrate cleanly to Valorant scale
+	var legacy_cfg: ConfigFile = ConfigFile.new()
+	legacy_cfg.set_value("controls", "mouse_sensitivity", 0.0022)
+	legacy_cfg.save(tmp_path)
+	SettingsManager.load_settings(tmp_path)
+	var expected_migrated: float = SettingsManager.normalize_mouse_sensitivity(rad_to_deg(0.0022) / 0.07)
+	_check(is_equal_approx(SettingsManager.mouse_sensitivity, expected_migrated), "Legacy mouse_sensitivity migrates to Valorant scale (0.0022 rad -> %.3f)" % SettingsManager.mouse_sensitivity)
+
+	# Verify versioned low Valorant sensitivity (0.015) is NOT mis-migrated as legacy
+	SettingsManager.mouse_sensitivity = 0.015
+	SettingsManager.save_settings(tmp_path)
+	SettingsManager.mouse_sensitivity = 0.4
+	SettingsManager.load_settings(tmp_path)
+	_check(is_equal_approx(SettingsManager.mouse_sensitivity, 0.015), "Versioned low Valorant sensitivity (0.015) loads without re-migration")
+
 	SettingsManager.set_enemy_highlight_color("yellow")
 	_check(SettingsManager.enemy_highlight_color == "yellow" and SettingsManager.get_enemy_highlight_color().r > 0.9 and SettingsManager.get_enemy_highlight_color().g > 0.8 and SettingsManager.get_enemy_highlight_color().b < 0.3, "Enemy highlight color supports yellow")
 	SettingsManager.set_enemy_highlight_color("invalid_color")
@@ -379,7 +412,7 @@ func _test_settings_persistence() -> void:
 	SettingsManager.crosshair_movement_error = true
 	SettingsManager.crosshair_movement_error_mult = 1.0
 	DirAccess.remove_absolute(tmp_path)
-	SettingsManager.mouse_sensitivity = 0.0022
+	SettingsManager.mouse_sensitivity = SettingsManager.VALORANT_SENS_DEFAULT
 	SettingsManager.fov = SettingsManager.LOCKED_HORIZONTAL_FOV
 
 	# Verify Valorant default keybinds & mouse/scroll rebinding persistence
@@ -760,7 +793,10 @@ func _test_buy_menu_and_sfx() -> void:
 	_check(pm._weapon_cards.size() == 18 and pm._shield_cards.size() == 2 and pm._util_cards.size() == 4, "PurchaseMenu displays all 18 weapons, 2 shields, and 4 abilities simultaneously")
 	_check(PurchaseMenu.COL_BACKDROP.a < 0.70 and PurchaseMenu.COL_PANEL.a < 0.70 and PurchaseMenu.COL_CARD.a < 0.75, "PurchaseMenu uses increased translucency so 3D world shows behind")
 	pm.update_phase_timer(18.0)
-	_check(pm._timer_lbl.text == "0:18", "PurchaseMenu updates live phase countdown timer")
+	_check(not pm._weapon_needs_refill("vandal"), "PurchaseMenu sees full magazine as not needing rebuy")
+	pm.refresh(1000, [], "Equipped Vandal.", {"can_buy": true, "min_next_round": 2900, "primary_id": "vandal", "secondary_id": "classic", "primary_mag": 10, "primary_reserve": 75, "armor_type": GameEnums.ArmorType.NONE, "armor": 0.0, "utility": {}, "refundable_count": 1, "refundable_last_cost": 2900, "refundable_weapons": {"vandal": true}, "refundable_armor": false, "refundable_utils": {}}, "weapon")
+	_check(pm._weapon_needs_refill("vandal"), "PurchaseMenu detects partially used magazine for rebuy")
+	_check(pm._insp_action_btn.text.contains("REBUY") and not pm._insp_action_btn.disabled, "PurchaseMenu enables REBUY button when magazine is partially used")
 	pm.refresh(1000, [], "Refunded $2900.", {"can_buy": true, "min_next_round": 2900, "primary_id": "", "secondary_id": "classic", "armor_type": GameEnums.ArmorType.NONE, "armor": 0.0, "utility": {}, "refundable_count": 0, "refundable_last_cost": 0, "refundable_weapons": {}, "refundable_armor": false, "refundable_utils": {}}, "refund")
 	pm.close_menu()
 	_check(not pm.visible, "PurchaseMenu closes cleanly")
@@ -794,7 +830,7 @@ func _test_friendly_fire_and_fixes() -> void:
 	# PurchaseMenu buttons do not steal keyboard focus
 	var pm: PurchaseMenu = PurchaseMenu.new()
 	add_child(pm)
-	_check(pm._refund_btn.focus_mode == Control.FOCUS_NONE and pm._insp_action_btn.focus_mode == Control.FOCUS_NONE, "PurchaseMenu buttons use FOCUS_NONE to protect mouse/key control")
+	_check(pm._insp_action_btn.focus_mode == Control.FOCUS_NONE, "PurchaseMenu buttons use FOCUS_NONE to protect mouse/key control")
 	pm.queue_free()
 
 	# PlayerController warp guard ignores synthetic jumps and allows normal motion
@@ -872,6 +908,18 @@ func _test_abilities_system() -> void:
 		sc._physics_process(1.0 / 60.0)
 	_check(sc._deployed and not sc._col_shape.disabled and sc.collision_layer == GameEnums.LAYER_SMOKE, "Brimstone sky smoke blooms into LAYER_SMOKE dome")
 	_check(sc.get_blind_factor(sc.get_center_world()) == 0.0 and sc.get_blind_factor(sc.get_center_world() + Vector3(12, 0, 0)) == 0.0, "Hollow smoke keeps interior visible (no full-screen blackout overlay)")
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var fspace: PhysicsDirectSpaceState3D = sc.get_world_3d().direct_space_state
+	var smoke_center: Vector3 = sc.get_center_world()
+	var flash_outside: Vector3 = smoke_center + Vector3(10.0, 0.0, 0.0)
+	var flash_inside: Vector3 = smoke_center + Vector3(1.5, 0.0, 0.0)
+	var eye_outside: Vector3 = smoke_center + Vector3(-10.0, 0.0, 0.0)
+	_check(GameWorld.is_flash_line_blocked(fspace, smoke_center, flash_outside), "Flash popping outside smoke is blocked when eye is inside smoke")
+	_check(GameWorld.is_flash_line_blocked(fspace, eye_outside, smoke_center), "Flash popping inside smoke is blocked when eye is outside smoke")
+	_check(GameWorld.is_flash_line_blocked(fspace, eye_outside, flash_outside), "Flash popping across smoke is blocked when eye is outside smoke")
+	_check(not GameWorld.is_flash_line_blocked(fspace, smoke_center, flash_inside), "Flash popping inside the same hollow smoke is not blocked")
+	_check(not GameWorld.is_flash_line_blocked(fspace, smoke_center + Vector3(10.0, 0.0, 12.0), smoke_center + Vector3(-10.0, 0.0, 12.0)), "Flash with clear line of sight outside smoke is not blocked")
 
 	# 6b. Molly supports LMB far throw vs RMB short lob
 	var mp_far: UtilityProjectile = UtilityProjectile.new()
@@ -881,6 +929,47 @@ func _test_abilities_system() -> void:
 	mp_far.setup(GameEnums.UtilityType.MOLLY, 1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), false)
 	mp_lob.setup(GameEnums.UtilityType.MOLLY, 1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), true)
 	_check(mp_far.velocity.length() > mp_lob.velocity.length() * 1.6, "Hot Hands LMB throws far and RMB lobs short")
+
+	# 6c. Molly inherits player movement momentum; CurveballFlash keeps fixed constant speed (20 m/s) along a 90-degree curve with 0.6s windup
+	var mp_run: UtilityProjectile = UtilityProjectile.new()
+	var mp_back: UtilityProjectile = UtilityProjectile.new()
+	var mp_strafe: UtilityProjectile = UtilityProjectile.new()
+	var mp_jump: UtilityProjectile = UtilityProjectile.new()
+	root.add_child(mp_run)
+	root.add_child(mp_back)
+	root.add_child(mp_strafe)
+	root.add_child(mp_jump)
+	mp_run.setup(GameEnums.UtilityType.MOLLY, 1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), false, Vector3(0, 0, -5.5))
+	mp_back.setup(GameEnums.UtilityType.MOLLY, 1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), false, Vector3(0, 0, 5.5))
+	mp_strafe.setup(GameEnums.UtilityType.MOLLY, 1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), false, Vector3(5.5, 0, 0))
+	mp_jump.setup(GameEnums.UtilityType.MOLLY, 1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), false, Vector3(0, 6.0, 0))
+	_check(mp_run.velocity.z < mp_far.velocity.z - 5.0 and mp_back.velocity.z > mp_far.velocity.z + 5.0 and mp_strafe.velocity.x > 5.0 and mp_jump.velocity.y > mp_far.velocity.y + 3.0, "Molly inherits running, backpedaling, strafing, and jump momentum")
+
+	var cb_still: CurveballFlash = CurveballFlash.new()
+	var cb_drift: CurveballFlash = CurveballFlash.new()
+	root.add_child(cb_still)
+	root.add_child(cb_drift)
+	var cb_detonated: Array[float] = []
+	cb_still.setup(1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), -1.0, Vector3.ZERO)
+	cb_drift.setup(1, Vector3(0, 1.5, 0), Vector3(0, 0, -1), -1.0, Vector3(5.5, 2.0, -5.5))
+	cb_still.detonated.connect(func(_pos: Vector3, _tid: int) -> void: cb_detonated.append(cb_still._elapsed))
+	var dt_cb: float = 1.0 / 60.0
+	var cb_arc_len: float = 0.0
+	var cb_prev: Vector3 = cb_still.global_position
+	var cb_speed_ok: bool = true
+	for _i: int in range(35):
+		cb_still._physics_process(dt_cb)
+		cb_drift._physics_process(dt_cb)
+		var step_len: float = cb_still.global_position.distance_to(cb_prev)
+		cb_arc_len += step_len
+		if absf(step_len / dt_cb - CurveballFlash.SPEED) > 0.05:
+			cb_speed_ok = false
+		cb_prev = cb_still.global_position
+	_check(cb_detonated.is_empty() and cb_speed_ok and cb_still.global_position.distance_to(cb_drift.global_position) < 0.001, "CurveballFlash moves at fixed 20 m/s ignoring thrower momentum before 0.6s windup")
+	cb_still._physics_process(dt_cb)
+	_check(cb_detonated.size() == 1 and absf(cb_detonated[0] - 0.6) < 0.001, "CurveballFlash detonates after 0.6s windup")
+	var cb_end_tan: Vector3 = (cb_still.sample_position(0.6) - cb_still.sample_position(0.599)).normalized()
+	_check(absf(cb_end_tan.dot(Vector3(0, 0, -1))) < 0.01 and absf(cb_end_tan.x + 1.0) < 0.01, "CurveballFlash completes predetermined 90-degree curve")
 
 	# 7. PlayerController BTN_UTIL_MOLLY emits signal & consumes charge, heal-over-time restores HP
 	var p: PlayerController = PlayerController.new()
@@ -1034,6 +1123,26 @@ func _test_movement_and_clipping() -> void:
 		p2.simulate_movement(PlayerInput.make_empty(i), dt, false)
 	var stack_hdist: float = Vector2(p1.global_position.x - p2.global_position.x, p1.global_position.z - p2.global_position.z).length()
 	_check(stack_hdist < 0.05 and p2.global_position.y >= p1.standing_height - 0.08, "Vertical player boosting/stacking stays stable")
+
+	# 6b. Training dummy (PracticeTarget) blocks player walking into it without blocking hitboxes
+	var dummy: PracticeTarget = PracticeTarget.new()
+	root.add_child(dummy)
+	dummy.setup(Vector3(0.0, 0.0, 12.0), false)
+	p1.respawn_at(Vector3(0.0, 0.02, 14.5), 0.0)
+	p2.respawn_at(Vector3(-25, 0.02, 20.0), 0.0)
+	for _i: int in range(3):
+		await get_tree().physics_frame
+		p1.simulate_movement(PlayerInput.make_empty(0), dt, false)
+	var dummy_min_z: float = 999.0
+	for i: int in range(60):
+		await get_tree().physics_frame
+		p1.simulate_movement({"seq": i, "mx": 0.0, "my": -1.0, "yaw": 0.0, "pitch": 0.0, "btn": 0}, dt, false)
+		dummy_min_z = minf(dummy_min_z, p1.global_position.z)
+	var expected_dummy_stop_z: float = 12.0 + 0.18 + p1.player_radius - 0.02
+	_check(dummy_min_z >= expected_dummy_stop_z, "Player cannot clip into training dummy (min_z=%.3f >= %.3f)" % [dummy_min_z, expected_dummy_stop_z])
+	dummy.apply_target_hit(100.0, GameEnums.HitZone.HEAD)
+	_check(dummy._solid_shape.disabled, "Knocked-down training dummy disables solid collider")
+	dummy.queue_free()
 
 	# 7. Air strafing curves velocity sharply while preserving takeoff momentum & capping speed
 	p1.respawn_at(Vector3(-22, 0.02, 10.0), 0.0)

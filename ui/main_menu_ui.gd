@@ -139,8 +139,15 @@ void fragment() {
 }
 """
 
+static var _backdrop_shader_cache: Shader = null
+static var _preview_shader_cache: Shader = null
+
 var _bg_mat: ShaderMaterial = null
 var _bg_tint_tween: Tween = null
+var _preview_tag_style: StyleBoxFlat = null
+var _cta_normal_style: StyleBoxFlat = null
+var _cta_hover_style: StyleBoxFlat = null
+var _cta_pressed_style: StyleBoxFlat = null
 var _join_overlay: Control = null
 var _join_panel: PanelContainer = null
 var _online_overlay: Control = null
@@ -301,16 +308,39 @@ func _ready() -> void:
 		_boot_dedicated_server(args)
 		return
 
+	if DisplayServer.get_name() != "headless" and LoadingScreen != null and not LoadingScreen.menu_preloaded:
+		var banner_paths: Array[String] = []
+		for cfg: Dictionary in BANNER_CONFIGS:
+			var p: String = str(cfg.get("image_path", ""))
+			if not p.is_empty():
+				banner_paths.append(p)
+		LoadingScreen.preload_main_menu(Callable(self, "_finish_menu_boot"), banner_paths)
+		return
+
+	_finish_menu_boot()
+
+func _finish_menu_boot() -> void:
+	if not is_inside_tree():
+		return
 	_build_ui()
 	_set_active_mode_preview(_active_mode_idx, false)
+	if AudioManager != null:
+		AudioManager.play_music("lobby", 1.1)
 
-	NetworkManager.connected_to_server.connect(_on_connected)
-	NetworkManager.connection_failed.connect(_on_conn_failed)
-	NetworkManager.servers_discovered.connect(_on_servers_found)
-	NetworkManager.online_rooms_updated.connect(_on_online_rooms_updated)
-	NetworkManager.online_status_changed.connect(_on_online_status_changed)
-	NetworkManager.online_room_ready.connect(_on_online_room_ready)
-	SettingsManager.settings_changed.connect(_on_settings_changed)
+	if not NetworkManager.connected_to_server.is_connected(_on_connected):
+		NetworkManager.connected_to_server.connect(_on_connected)
+	if not NetworkManager.connection_failed.is_connected(_on_conn_failed):
+		NetworkManager.connection_failed.connect(_on_conn_failed)
+	if not NetworkManager.servers_discovered.is_connected(_on_servers_found):
+		NetworkManager.servers_discovered.connect(_on_servers_found)
+	if not NetworkManager.online_rooms_updated.is_connected(_on_online_rooms_updated):
+		NetworkManager.online_rooms_updated.connect(_on_online_rooms_updated)
+	if not NetworkManager.online_status_changed.is_connected(_on_online_status_changed):
+		NetworkManager.online_status_changed.connect(_on_online_status_changed)
+	if not NetworkManager.online_room_ready.is_connected(_on_online_room_ready):
+		NetworkManager.online_room_ready.connect(_on_online_room_ready)
+	if not SettingsManager.settings_changed.is_connected(_on_settings_changed):
+		SettingsManager.settings_changed.connect(_on_settings_changed)
 
 func _exit_tree() -> void:
 	if NetworkManager != null:
@@ -458,10 +488,11 @@ func _build_ui() -> void:
 	var bg: ColorRect = ColorRect.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sh: Shader = Shader.new()
-	sh.code = BACKDROP_SHADER_CODE
+	if _backdrop_shader_cache == null:
+		_backdrop_shader_cache = Shader.new()
+		_backdrop_shader_cache.code = BACKDROP_SHADER_CODE
 	_bg_mat = ShaderMaterial.new()
-	_bg_mat.shader = sh
+	_bg_mat.shader = _backdrop_shader_cache
 	_bg_mat.set_shader_parameter("ambient_tint", UITheme.ACCENT)
 	_bg_mat.set_shader_parameter("ambient_strength", 0.0)
 	bg.material = _bg_mat
@@ -655,10 +686,11 @@ func _build_left_rail() -> Control:
 	prev_wrap.clip_contents = true
 	svb.add_child(prev_wrap)
 
-	var p_sh: Shader = Shader.new()
-	p_sh.code = PREVIEW_SHADER_CODE
+	if _preview_shader_cache == null:
+		_preview_shader_cache = Shader.new()
+		_preview_shader_cache.code = PREVIEW_SHADER_CODE
 	_preview_mat = ShaderMaterial.new()
-	_preview_mat.shader = p_sh
+	_preview_mat.shader = _preview_shader_cache
 	_preview_mat.set_shader_parameter("rect_size", Vector2(218.0, 122.0))
 	_preview_mat.set_shader_parameter("accent_color", UITheme.ACCENT)
 	_preview_mat.set_shader_parameter("has_tex", 0.0)
@@ -907,7 +939,10 @@ func _build_banner_stage() -> Control:
 			_active_mode_idx = idx
 			_update_selection_markers()
 			_set_active_mode_preview(idx, true)
-			_launch_mode(int(cfg.get("mode_id", GameEnums.GameModeType.COMPETITIVE)))
+			var mode_id: int = int(cfg.get("mode_id", GameEnums.GameModeType.COMPETITIVE))
+			if AudioManager != null:
+				AudioManager.play_mode_music(mode_id, 0.55)
+			_launch_mode(mode_id)
 		)
 		slot.add_child(banner)
 		banner_row.add_child(slot)
@@ -950,6 +985,8 @@ func _set_active_mode_preview(idx: int, is_hover_focus: bool) -> void:
 	var title_str: String = str(cfg.get("title", "COMPETITIVE"))
 	var tag_str: String = str(cfg.get("tag", ""))
 	var sub_str: String = str(cfg.get("subtitle", ""))
+	if is_hover_focus and AudioManager != null:
+		AudioManager.play_mode_music(int(cfg.get("mode_id", GameEnums.GameModeType.COMPETITIVE)), 0.55)
 
 	# Update sidebar preview thumbnail
 	var tex: Texture2D = null
@@ -976,32 +1013,37 @@ func _set_active_mode_preview(idx: int, is_hover_focus: bool) -> void:
 	if _preview_sub_lbl != null:
 		_preview_sub_lbl.text = sub_str
 	if _preview_tag_panel != null and _preview_tag_lbl != null:
-		var ts: StyleBoxFlat = UITheme.panel_style(accent, accent.lightened(0.24), 0, 1, 7, 2)
-		_preview_tag_panel.add_theme_stylebox_override("panel", ts)
+		if _preview_tag_style == null:
+			_preview_tag_style = UITheme.panel_style(accent, accent.lightened(0.24), 0, 1, 7, 2)
+			_preview_tag_panel.add_theme_stylebox_override("panel", _preview_tag_style)
+		else:
+			_preview_tag_style.bg_color = accent
+			_preview_tag_style.border_color = accent.lightened(0.24)
 		_preview_tag_lbl.text = tag_str
 
 	# Update bottom-center PLAY CTA button styling
 	if _cta_button != null:
 		_cta_button.text = "PLAY  %s" % title_str
-		var n: StyleBoxFlat = StyleBoxFlat.new()
-		n.bg_color = accent
-		n.border_color = accent.lightened(0.25)
-		n.border_width_top = 2
-		n.anti_aliasing = false
-		var h: StyleBoxFlat = StyleBoxFlat.new()
-		h.bg_color = accent.lightened(0.12)
-		h.border_color = Color(1.0, 1.0, 1.0, 0.72)
-		h.border_width_top = 2
-		h.anti_aliasing = false
-		var p: StyleBoxFlat = StyleBoxFlat.new()
-		p.bg_color = accent.darkened(0.18)
-		p.border_color = accent
-		p.border_width_top = 2
-		p.anti_aliasing = false
-		_cta_button.add_theme_stylebox_override("normal", n)
-		_cta_button.add_theme_stylebox_override("hover", h)
-		_cta_button.add_theme_stylebox_override("pressed", p)
-		_cta_button.add_theme_stylebox_override("focus", h)
+		if _cta_normal_style == null:
+			_cta_normal_style = StyleBoxFlat.new()
+			_cta_normal_style.border_width_top = 2
+			_cta_normal_style.anti_aliasing = false
+			_cta_hover_style = StyleBoxFlat.new()
+			_cta_hover_style.border_color = Color(1.0, 1.0, 1.0, 0.72)
+			_cta_hover_style.border_width_top = 2
+			_cta_hover_style.anti_aliasing = false
+			_cta_pressed_style = StyleBoxFlat.new()
+			_cta_pressed_style.border_width_top = 2
+			_cta_pressed_style.anti_aliasing = false
+			_cta_button.add_theme_stylebox_override("normal", _cta_normal_style)
+			_cta_button.add_theme_stylebox_override("hover", _cta_hover_style)
+			_cta_button.add_theme_stylebox_override("pressed", _cta_pressed_style)
+			_cta_button.add_theme_stylebox_override("focus", _cta_hover_style)
+		_cta_normal_style.bg_color = accent
+		_cta_normal_style.border_color = accent.lightened(0.25)
+		_cta_hover_style.bg_color = accent.lightened(0.12)
+		_cta_pressed_style.bg_color = accent.darkened(0.18)
+		_cta_pressed_style.border_color = accent
 
 	# Smoothly pulse backdrop ambient glow toward the hovered banner color
 	if _bg_mat != null:

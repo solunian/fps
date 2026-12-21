@@ -121,6 +121,7 @@ var _prompt_lbl: Label
 
 var _feed_entries: Array[Dictionary] = []
 var _hud_gameplay_visible: bool = true
+var _crosshair_suppressed: bool = false
 
 # Dirty-check caches to eliminate redundant layout/text churn
 var _last_hp: int = -1
@@ -1696,10 +1697,17 @@ func set_pause_visible(show_it: bool) -> void:
 	if _pause_respawn_btn != null:
 		_pause_respawn_btn.visible = GameState.is_offline_practice
 
+func set_crosshair_suppressed(suppressed: bool) -> void:
+	_crosshair_suppressed = suppressed
+	if crosshair != null:
+		if suppressed:
+			crosshair.set_error_state(0.0, 0.0, 0.0, false, 0)
+		crosshair.visible = _hud_gameplay_visible and not _crosshair_suppressed
+
 func set_gameplay_hud_visible(show_it: bool) -> void:
 	_hud_gameplay_visible = show_it
 	if crosshair != null:
-		crosshair.visible = show_it
+		crosshair.visible = show_it and not _crosshair_suppressed
 	if minimap != null:
 		minimap.visible = show_it
 	if _callout_pill != null:

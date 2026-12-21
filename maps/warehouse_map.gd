@@ -52,14 +52,14 @@ func _build_map() -> void:
 	_wall("Wall_W", Vector3(-32.0, 3.25, 0), Vector3(1.0, 6.5, 56), m_wall, m_wall_trim)
 	_wall("Wall_E", Vector3(32.0, 3.25, 0), Vector3(1.0, 6.5, 56), m_wall, m_wall_trim)
 
-	MapBuilderHelper.add_box(self, "Trim_N", Vector3(0, 0.55, -27.4), Vector3(62, 1.1, 0.2), m_wall_trim, false, 0, 2.5, false)
-	MapBuilderHelper.add_box(self, "Trim_S", Vector3(0, 0.55, 27.4), Vector3(62, 1.1, 0.2), m_wall_trim, false, 0, 2.5, false)
-	MapBuilderHelper.add_box(self, "Trim_W", Vector3(-31.4, 0.55, 0), Vector3(0.2, 1.1, 54), m_wall_trim, false, 0, 2.5, false)
-	MapBuilderHelper.add_box(self, "Trim_E", Vector3(31.4, 0.55, 0), Vector3(0.2, 1.1, 54), m_wall_trim, false, 0, 2.5, false)
+	MapBuilderHelper.add_box(self, "Trim_N", Vector3(0, 0.55, -27.4), Vector3(62, 1.1, 0.2), m_wall_trim, true, GameEnums.LAYER_WORLD, 2.5, false)
+	MapBuilderHelper.add_box(self, "Trim_S", Vector3(0, 0.55, 27.4), Vector3(62, 1.1, 0.2), m_wall_trim, true, GameEnums.LAYER_WORLD, 2.5, false)
+	MapBuilderHelper.add_box(self, "Trim_W", Vector3(-31.4, 0.55, 0), Vector3(0.2, 1.1, 54), m_wall_trim, true, GameEnums.LAYER_WORLD, 2.5, false)
+	MapBuilderHelper.add_box(self, "Trim_E", Vector3(31.4, 0.55, 0), Vector3(0.2, 1.1, 54), m_wall_trim, true, GameEnums.LAYER_WORLD, 2.5, false)
 
 	for cx: float in [-31.0, 31.0]:
 		for cz: float in [-27.0, 27.0]:
-			MapBuilderHelper.add_box(self, "CornerCol", Vector3(cx, 3.35, cz), Vector3(1.8, 6.7, 1.8), m_pillar, false, 0, 2.0, true)
+			MapBuilderHelper.add_box(self, "CornerCol", Vector3(cx, 3.35, cz), Vector3(1.8, 6.7, 1.8), m_pillar, true, GameEnums.LAYER_WORLD, 2.0, true)
 
 	for bx: float in [-20.0, 0.0, 20.0]:
 		MapBuilderHelper.add_box(self, "Beam", Vector3(bx, 6.25, 0), Vector3(0.45, 0.42, 54.5), m_wall_trim, false, 0, 3.0, true)

@@ -33,7 +33,7 @@ func _roof_overhang(n: String, pos: Vector3, size: Vector3, mat: Material) -> vo
 func _cypress_tree(n: String, base_pos: Vector3, trunk_mat: Material, foliage_mat: Material) -> void:
 	MapBuilderHelper.add_box(self, n + "_Trunk", base_pos + Vector3(0.0, 1.4, 0.0), Vector3(0.55, 2.8, 0.55), trunk_mat, true, GameEnums.LAYER_WORLD, 1.5, true)
 	var curb_mat: Material = ProceduralTextures.get_material("ascent_stone_light")
-	MapBuilderHelper.add_trim_strip(self, n + "_Planter", base_pos + Vector3(0.0, 0.24, 0.0), Vector3(1.85, 0.48, 1.85), curb_mat, true)
+	MapBuilderHelper.add_box(self, n + "_Planter", base_pos + Vector3(0.0, 0.24, 0.0), Vector3(1.85, 0.48, 1.85), curb_mat, true, GameEnums.LAYER_WORLD, 2.5, true)
 	MapBuilderHelper.add_box(self, n + "_Crown1", base_pos + Vector3(0.0, 3.3, 0.0), Vector3(1.95, 1.9, 1.95), foliage_mat, false, 0, 1.8, true)
 	MapBuilderHelper.add_box(self, n + "_Crown2", base_pos + Vector3(0.0, 4.9, 0.0), Vector3(1.50, 1.9, 1.50), foliage_mat, false, 0, 1.6, true)
 	MapBuilderHelper.add_box(self, n + "_Crown3", base_pos + Vector3(0.0, 6.25, 0.0), Vector3(0.95, 1.6, 0.95), foliage_mat, false, 0, 1.4, true)
@@ -222,7 +222,7 @@ func _build_map() -> void:
 
 	# Elevated Mid Catwalk along east side of Mid Courtyard
 	MapBuilderHelper.add_box(self, "Catwalk_Deck", Vector3(8.0, 0.6, 4.0), Vector3(4.4, 1.2, 18.0), m_stone, true, GameEnums.LAYER_WORLD, 2.5, true)
-	MapBuilderHelper.add_box(self, "Catwalk_Edge", Vector3(5.85, 1.25, 4.0), Vector3(0.22, 0.35, 18.0), m_trim, false, 0, 2.0, false)
+	MapBuilderHelper.add_box(self, "Catwalk_Edge", Vector3(5.85, 1.25, 4.0), Vector3(0.22, 0.35, 18.0), m_trim, true, GameEnums.LAYER_WORLD, 2.0, false)
 	MapBuilderHelper.add_ramp(self, "Catwalk_RampS", Vector3(8.0, 0.0, 15.0), Vector3(4.4, 1.2, 4.0), 0.0, m_stone, 2.2)
 	MapBuilderHelper.add_ramp(self, "Catwalk_RampN", Vector3(8.0, 0.0, -7.0), Vector3(4.4, 1.2, 4.0), 180.0, m_stone, 2.2)
 	_crate("MidCubby_Box", Vector3(15.0, 0.8, -3.5), Vector3(2.0, 1.6, 1.8), m_crate_wood)

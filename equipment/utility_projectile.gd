@@ -6,8 +6,6 @@ signal detonated(kind: int, pos: Vector3, thrower_id: int)
 var kind: int = GameEnums.UtilityType.SMOKE
 var thrower_id: int = 1
 var fuse_timer: float = 1.25
-var max_flight_time: float = 1.15
-var _age: float = 0.0
 var _bounced: bool = false
 var _done: bool = false
 var _visual_root: Node3D = null
@@ -17,6 +15,21 @@ var _trail_mats: Array[ShaderMaterial] = []
 var _trail_ages: Array[float] = []
 var _trail_cursor: int = 0
 const MAX_TRAIL_WISPS: int = 8
+const MOMENTUM_TRANSFER_XZ: float = 1.0
+const MOMENTUM_TRANSFER_Y: float = 0.65
+const MAX_INHERITED_SPEED: float = 15.0
+
+static func compute_inherited_velocity(thrower_velocity: Vector3) -> Vector3:
+	if not thrower_velocity.is_finite():
+		return Vector3.ZERO
+	var clamped: Vector3 = thrower_velocity
+	if clamped.length_squared() > MAX_INHERITED_SPEED * MAX_INHERITED_SPEED:
+		clamped = clamped.normalized() * MAX_INHERITED_SPEED
+	return Vector3(
+		clamped.x * MOMENTUM_TRANSFER_XZ,
+		clamped.y * MOMENTUM_TRANSFER_Y,
+		clamped.z * MOMENTUM_TRANSFER_XZ
+	)
 
 static var _can_mesh: CylinderMesh = null
 static var _collar_mesh: CylinderMesh = null
@@ -137,7 +150,7 @@ void fragment() {
 }
 """
 
-func setup(u_kind: int, p_thrower: int, origin: Vector3, dir: Vector3, is_lob: bool = false) -> void:
+func setup(u_kind: int, p_thrower: int, origin: Vector3, dir: Vector3, is_lob: bool = false, thrower_velocity: Vector3 = Vector3.ZERO) -> void:
 	kind = u_kind
 	thrower_id = p_thrower
 	global_position = origin if origin.is_finite() else Vector3.ZERO
@@ -149,9 +162,8 @@ func setup(u_kind: int, p_thrower: int, origin: Vector3, dir: Vector3, is_lob: b
 		speed = 7.5
 		up_boost = 2.0
 	var safe_dir: Vector3 = dir.normalized() if (dir.is_finite() and dir.length_squared() > 0.0001) else Vector3.FORWARD
-	velocity = safe_dir * speed + Vector3.UP * up_boost
+	velocity = safe_dir * speed + Vector3.UP * up_boost + compute_inherited_velocity(thrower_velocity)
 	fuse_timer = 0.95 if u_kind == GameEnums.UtilityType.FLASH else (2.4 if u_kind == GameEnums.UtilityType.MOLLY else 1.5)
-	max_flight_time = (0.42 if is_lob else 0.85) if u_kind == GameEnums.UtilityType.MOLLY else 99.0
 
 	var cs: CollisionShape3D = CollisionShape3D.new()
 	var ss: SphereShape3D = SphereShape3D.new()
@@ -194,24 +206,16 @@ func setup(u_kind: int, p_thrower: int, origin: Vector3, dir: Vector3, is_lob: b
 func _physics_process(delta: float) -> void:
 	if _done:
 		return
-	_age += delta
-	# Phoenix-style Hot Hands molly drops sharply after short hang time!
-	if kind == GameEnums.UtilityType.MOLLY and _age >= max_flight_time:
-		velocity.x *= 0.25
-		velocity.z *= 0.25
-		velocity.y = minf(velocity.y - 34.0 * delta, -10.0)
-	else:
-		velocity.y -= 15.0 * delta
+	velocity.y -= 15.0 * delta
 	var col: KinematicCollision3D = move_and_collide(velocity * delta)
 	if col != null:
 		if kind == GameEnums.UtilityType.MOLLY:
 			if col.get_normal().y > 0.58:
 				_trigger()
 				return
-			# Bounce slightly off walls and drop straight down onto floor
+			# Bounce slightly off walls and drop toward the floor
 			velocity = velocity.bounce(col.get_normal()) * 0.25
 			velocity.y = minf(velocity.y, -4.0)
-			_age = maxf(_age, max_flight_time)
 			_bounced = true
 		else:
 			velocity = velocity.bounce(col.get_normal()) * 0.45

@@ -50,10 +50,10 @@ func _build_map() -> void:
 	_wall("Wall_W", Vector3(-24, 3.0, 0), Vector3(1.0, 6.0, 48), m_wall, m_trim)
 	_wall("Wall_E", Vector3(24, 3.0, 0), Vector3(1.0, 6.0, 48), m_wall, m_trim)
 
-	MapBuilderHelper.add_box(self, "Base_N", Vector3(0, 0.45, -23.4), Vector3(46.5, 0.9, 0.2), m_trim, false, 0, 2.5, false)
-	MapBuilderHelper.add_box(self, "Base_S", Vector3(0, 0.45, 23.4), Vector3(46.5, 0.9, 0.2), m_trim, false, 0, 2.5, false)
-	MapBuilderHelper.add_box(self, "Base_W", Vector3(-23.4, 0.45, 0), Vector3(0.2, 0.9, 46.5), m_trim, false, 0, 2.5, false)
-	MapBuilderHelper.add_box(self, "Base_E", Vector3(23.4, 0.45, 0), Vector3(0.2, 0.9, 46.5), m_trim, false, 0, 2.5, false)
+	MapBuilderHelper.add_box(self, "Base_N", Vector3(0, 0.45, -23.4), Vector3(46.5, 0.9, 0.2), m_trim, true, GameEnums.LAYER_WORLD, 2.5, false)
+	MapBuilderHelper.add_box(self, "Base_S", Vector3(0, 0.45, 23.4), Vector3(46.5, 0.9, 0.2), m_trim, true, GameEnums.LAYER_WORLD, 2.5, false)
+	MapBuilderHelper.add_box(self, "Base_W", Vector3(-23.4, 0.45, 0), Vector3(0.2, 0.9, 46.5), m_trim, true, GameEnums.LAYER_WORLD, 2.5, false)
+	MapBuilderHelper.add_box(self, "Base_E", Vector3(23.4, 0.45, 0), Vector3(0.2, 0.9, 46.5), m_trim, true, GameEnums.LAYER_WORLD, 2.5, false)
 
 	_cover("CenterPillar", Vector3(0, 1.5, 2.0), Vector3(3.0, 3.0, 3.0), m_pillar)
 	MapBuilderHelper.add_wall_cap(self, "CenterCap", Vector3(0, 3.08, 2.0), Vector3(3.2, 0.16, 3.2), m_trim)
