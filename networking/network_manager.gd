@@ -219,6 +219,9 @@ func _update_refuse_new_connections() -> void:
 	if is_hosting and multiplayer.has_multiplayer_peer():
 		multiplayer.multiplayer_peer.refuse_new_connections = _human_player_count() >= GameState.max_players
 
+func can_send_rpc() -> bool:
+	return _can_rpc() and (is_hosting or is_connected_client)
+
 func is_network_active() -> bool:
 	return multiplayer.has_multiplayer_peer() and (is_hosting or is_connected_client)
 

@@ -152,7 +152,7 @@ func _exit_tree() -> void:
 	NetworkManager.notify_game_world_exiting()
 
 func _can_rpc_to_peer(pid: int) -> bool:
-	return NetworkManager.is_network_active() and pid > 1 and pid != NetworkManager.get_local_peer_id() and pid < 9001 and NetworkManager.is_peer_in_game_world(pid)
+	return NetworkManager.can_send_rpc() and pid > 1 and pid != NetworkManager.get_local_peer_id() and pid < 9001 and NetworkManager.is_peer_in_game_world(pid)
 
 func _on_peer_game_world_ready(pid: int) -> void:
 	if not NetworkManager.is_server() or not NetworkManager.is_network_active():
@@ -173,7 +173,7 @@ func _send_full_sync_to(pid: int) -> void:
 			_rpc_sync_inventory.rpc_id(pid, p.inventory.to_dict())
 
 func _rpc_ready_peers(method: StringName, args: Array = []) -> void:
-	if not NetworkManager.is_server() or not NetworkManager.is_network_active():
+	if not NetworkManager.is_server() or not NetworkManager.can_send_rpc():
 		return
 	var targets: Array[int] = NetworkManager.get_game_world_peers()
 	if targets.is_empty():
@@ -818,10 +818,17 @@ func _on_rematch_pressed() -> void:
 	_round_kill_streak.clear()
 	_recent_client_shots.clear()
 	_server_seen_shot_seqs.clear()
+	_pending_server_inputs.clear()
+	_last_client_input.clear()
+	_client_starve_ticks.clear()
+	_active_blast = false
+	_blast_elapsed = 0.0
+	_blast_killed_ids.clear()
 	_clear_active_utility_entities()
 	_clear_dropped_weapons()
 	_clear_active_pings()
 	assists_ledger.clear()
+	_stop_death_cam()
 	_local_death_report = ""
 	_reset_gear_next_round = false
 	if hud != null:
@@ -829,6 +836,7 @@ func _on_rematch_pressed() -> void:
 		hud.set_gameplay_hud_visible(true)
 		hud.set_pause_visible(false)
 		hud.set_damage_report(false, "")
+		hud.set_spectator(false)
 		hud.show_results("", "", false)
 	for pid: int in stats.keys():
 		stats[pid] = {"k": 0, "d": 0, "a": 0}
@@ -948,7 +956,7 @@ func _physics_process(delta: float) -> void:
 			)
 			local_p.process_actions_and_weapon(inp, delta, _can_fire_now())
 			var redundant: Array[Dictionary] = local_p.prediction.get_redundant_inputs(REDUNDANT_INPUT_COUNT)
-			if NetworkManager.server_in_game_world:
+			if NetworkManager.server_in_game_world and NetworkManager.can_send_rpc():
 				var input_bytes: PackedByteArray = NetCodec.encode_inputs(redundant)
 				_rpc_submit_inputs.rpc_id(1, input_bytes)
 				NetworkManager.diagnostics.record_send(input_bytes.size())
@@ -1330,7 +1338,7 @@ func _on_player_fired(shooter: PlayerController, w: WeaponResource, origin: Vect
 	if not GameState.is_dedicated_server and w.fire_mode != GameEnums.FireMode.MELEE:
 		var is_sniper: bool = w.category == GameEnums.WeaponCategory.SNIPER
 		var is_op: bool = w.id == "operator"
-		var show_tracer: bool = shooter.is_local_player or shooter.is_spectated or not w.is_silenced
+		var show_tracer: bool = shooter.is_local_player or shooter.is_spectated or not w.is_silenced or GameState.game_mode == GameEnums.GameModeType.DEATHMATCH
 		if show_tracer or is_sniper:
 			var muz: Vector3 = shooter.viewmodel.get_muzzle_world_pos() if (shooter.is_local_player and shooter.viewmodel != null) else origin
 			var t_col: Color = TracerLine.OP_TRACER_COLOR if is_op else (TracerLine.SILENCED_TRACER_COLOR if w.is_silenced else TracerLine.DEFAULT_TRACER_COLOR)
@@ -1385,7 +1393,7 @@ func _on_player_fired(shooter: PlayerController, w: WeaponResource, origin: Vect
 		while pruned.size() > 3:
 			pruned.pop_front()
 		_recent_client_shots = pruned
-		if NetworkManager.server_in_game_world:
+		if NetworkManager.server_in_game_world and NetworkManager.can_send_rpc():
 			var shot_bytes: PackedByteArray = NetCodec.encode_shots(_recent_client_shots)
 			_rpc_client_shot.rpc_id(1, shot_bytes)
 			NetworkManager.diagnostics.record_send(shot_bytes.size())
@@ -3094,7 +3102,7 @@ func _spawn_cosmetic_shot_local(shooter_id: int, w: WeaponResource, origin: Vect
 	if w.fire_mode != GameEnums.FireMode.MELEE:
 		var is_sniper_c: bool = w.category == GameEnums.WeaponCategory.SNIPER
 		var is_op_c: bool = w.id == "operator"
-		var show_tracer_c: bool = (valid_sp and sp.is_spectated) or not w.is_silenced
+		var show_tracer_c: bool = (valid_sp and sp.is_spectated) or not w.is_silenced or GameState.game_mode == GameEnums.GameModeType.DEATHMATCH
 		if show_tracer_c or is_sniper_c:
 			var t_col_c: Color = TracerLine.OP_TRACER_COLOR if is_op_c else (TracerLine.SILENCED_TRACER_COLOR if w.is_silenced else TracerLine.DEFAULT_TRACER_COLOR)
 			var space_c: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
@@ -3506,6 +3514,7 @@ func _rpc_dm_ended(winner_name: String, kills: int) -> void:
 
 @rpc("authority", "reliable")
 func _rpc_match_restart() -> void:
+	_dm_ended = false
 	_results_open = false
 	_pause_open = false
 	_buy_open = false
@@ -3514,6 +3523,10 @@ func _rpc_match_restart() -> void:
 	_round_kill_streak.clear()
 	_dm_respawn_timers.clear()
 	_recent_client_shots.clear()
+	_active_blast = false
+	_blast_elapsed = 0.0
+	_blast_killed_ids.clear()
+	_reset_gear_next_round = false
 	_clear_active_utility_entities()
 	_clear_dropped_weapons()
 	_clear_active_pings()
@@ -3525,6 +3538,7 @@ func _rpc_match_restart() -> void:
 		hud.set_gameplay_hud_visible(true)
 		hud.set_pause_visible(false)
 		hud.set_damage_report(false, "")
+		hud.set_spectator(false)
 		hud.show_results("", "", false)
 	for pid: int in stats.keys():
 		stats[pid] = {"k": 0, "d": 0, "a": 0}
