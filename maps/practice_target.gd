@@ -292,6 +292,14 @@ func _trigger_hit_flash(is_head: bool) -> void:
 			target_mat.emission_enabled = false
 	)
 
+func is_alive() -> bool:
+	return _alive
+
+func get_head_position() -> Vector3:
+	if _head_area != null:
+		return _head_area.global_position
+	return global_position + Vector3(0.0, 1.62, 0.0)
+
 func apply_target_hit(amount: float, hit_zone: int) -> bool:
 	if not _alive:
 		return false

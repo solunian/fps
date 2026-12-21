@@ -41,6 +41,7 @@ func _run_all() -> void:
 	await _test_hitboxes()
 	await _test_kill_animations()
 	_test_online_cloud_helpers()
+	await _test_aimbot_toggle_and_lock()
 	print("=== Summary: %d PASSED, %d FAILED ===" % [passed, failed])
 	get_tree().quit(0 if failed == 0 else 1)
 
@@ -1425,3 +1426,89 @@ func _test_online_cloud_helpers() -> void:
 	var relay_peer_inst: RelayPeerScript = RelayPeerScript.new()
 	_check(relay_peer_inst._get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED, "WebSocketRelayPeer starts disconnected")
 	_check(relay_peer_inst._is_server_relay_supported(), "WebSocketRelayPeer reports server relay support")
+
+func _test_aimbot_toggle_and_lock() -> void:
+	_check(InputMap.has_action("toggle_aimbot"), "InputMap registers toggle_aimbot action")
+	_check("toggle_aimbot" in SettingsManager.REBINDABLE_ACTIONS, "toggle_aimbot is rebindable in SettingsManager")
+	var orig_aimbot: bool = SettingsManager.aimbot_enabled
+	var orig_mode: int = GameState.game_mode
+	var orig_prac: bool = GameState.is_offline_practice
+
+	var tmp_cfg: String = "user://test_aimbot_settings.cfg"
+	SettingsManager.aimbot_enabled = true
+	_check(SettingsManager.save_settings(tmp_cfg) == OK, "SettingsManager saves aimbot_enabled")
+	SettingsManager.aimbot_enabled = false
+	SettingsManager.load_settings(tmp_cfg)
+	_check(SettingsManager.aimbot_enabled, "SettingsManager loads aimbot_enabled=true from config")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_cfg))
+
+	var gw: GameWorld = GameWorld.new()
+	add_child(gw)
+	gw.set_process(false)
+	gw.set_physics_process(false)
+	var holder: Node3D = Node3D.new()
+	add_child(holder)
+
+	var local_p: PlayerController = PlayerController.new()
+	holder.add_child(local_p)
+	local_p.configure(1, "Local", GameEnums.Team.ATTACKERS, true, true, false)
+	local_p.global_position = Vector3(0.0, 200.0, 0.0)
+	local_p.aim_yaw = 0.0
+	local_p.aim_pitch = 0.0
+
+	var ally: PlayerController = PlayerController.new()
+	holder.add_child(ally)
+	ally.configure(2, "Ally", GameEnums.Team.ATTACKERS, false, true, true)
+	ally.global_position = Vector3(0.0, 200.0, -8.0)
+
+	var enemy: PlayerController = PlayerController.new()
+	holder.add_child(enemy)
+	enemy.configure(3, "Enemy", GameEnums.Team.DEFENDERS, false, true, true)
+	enemy.global_position = Vector3(5.0, 200.0, -10.0)
+
+	gw._players_cache.clear()
+	gw._players_cache.append_array([local_p, ally, enemy])
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	# Team mode ignores ally and locks onto enemy head
+	GameState.game_mode = GameEnums.GameModeType.COMPETITIVE
+	GameState.is_offline_practice = false
+	gw._apply_local_aimbot(local_p)
+	var to_head: Vector3 = (enemy.head_hitbox.global_position - local_p.get_eye_position()).normalized()
+	var aim_fwd: Vector3 = -local_p.get_aim_basis().z.normalized()
+	_check(aim_fwd.dot(to_head) > 0.9999, "Aimbot locks onto enemy head and ignores teammate (dot=%.6f)" % aim_fwd.dot(to_head))
+
+	# Recoil compensation aligns effective shot ray with enemy head
+	local_p.weapon_ctrl.recoil_offset = Vector2(4.2, -1.1)
+	gw._apply_local_aimbot(local_p)
+	var ab: Basis = local_p.get_aim_basis()
+	var rb: Basis = ab.rotated(ab.x.normalized(), deg_to_rad(local_p.weapon_ctrl.recoil_offset.x)).rotated(Vector3.UP, deg_to_rad(local_p.weapon_ctrl.recoil_offset.y))
+	var shot_dir: Vector3 = -rb.z.normalized()
+	_check(shot_dir.dot(to_head) > 0.9999, "Aimbot compensates active recoil_offset on target lock (dot=%.6f)" % shot_dir.dot(to_head))
+	local_p.weapon_ctrl.recoil_offset = Vector2.ZERO
+
+	# Wall blocks LOS so aimbot does not snap through cover
+	var wall: StaticBody3D = StaticBody3D.new()
+	wall.collision_layer = GameEnums.LAYER_WORLD
+	wall.collision_mask = 0
+	var wcs: CollisionShape3D = CollisionShape3D.new()
+	var wbox: BoxShape3D = BoxShape3D.new()
+	wbox.size = Vector3(12.0, 5.0, 0.5)
+	wcs.shape = wbox
+	wall.add_child(wcs)
+	holder.add_child(wall)
+	wall.global_position = Vector3(2.5, 202.0, -5.0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	local_p.aim_yaw = 0.0
+	local_p.aim_pitch = 0.0
+	gw._apply_local_aimbot(local_p)
+	_check(absf(local_p.aim_yaw) < 0.001 and absf(local_p.aim_pitch) < 0.001, "Aimbot respects wall line-of-sight")
+
+	# Restore state & cleanup
+	holder.queue_free()
+	gw.queue_free()
+	SettingsManager.aimbot_enabled = orig_aimbot
+	GameState.game_mode = orig_mode
+	GameState.is_offline_practice = orig_prac

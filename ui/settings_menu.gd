@@ -119,6 +119,7 @@ func _capture_snapshot() -> void:
 		"show_fps_counter": SettingsManager.show_fps_counter,
 		"minimal_hud": SettingsManager.minimal_hud,
 		"auto_equip_best_weapon": SettingsManager.auto_equip_best_weapon,
+		"aimbot_enabled": SettingsManager.aimbot_enabled,
 		"mute_when_unfocused": SettingsManager.mute_when_unfocused,
 		"show_net_stats": SettingsManager.show_net_stats,
 		"online_registry_url": SettingsManager.online_registry_url,
@@ -156,6 +157,7 @@ func _restore_snapshot() -> void:
 	SettingsManager.show_fps_counter = bool(_snap_cfg["show_fps_counter"])
 	SettingsManager.minimal_hud = bool(_snap_cfg["minimal_hud"])
 	SettingsManager.auto_equip_best_weapon = bool(_snap_cfg["auto_equip_best_weapon"])
+	SettingsManager.aimbot_enabled = bool(_snap_cfg["aimbot_enabled"])
 	SettingsManager.mute_when_unfocused = bool(_snap_cfg["mute_when_unfocused"])
 	SettingsManager.show_net_stats = bool(_snap_cfg["show_net_stats"])
 	SettingsManager.online_registry_url = str(_snap_cfg["online_registry_url"])
@@ -531,6 +533,11 @@ func _build_gameplay_tab() -> Control:
 		"Auto-Equip Better Weapon",
 		SettingsManager.auto_equip_best_weapon,
 		func(on: bool) -> void: SettingsManager.auto_equip_best_weapon = on
+	)))
+	vb.add_child(_setting_row(_toggle_row(
+		"Aimbot (Toggle: %s)" % SettingsManager.get_keybind_label("toggle_aimbot"),
+		SettingsManager.aimbot_enabled,
+		func(on: bool) -> void: SettingsManager.aimbot_enabled = on
 	)))
 	vb.add_child(_setting_row(_toggle_row(
 		"Mute Audio When Unfocused",

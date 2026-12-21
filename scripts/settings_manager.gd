@@ -56,6 +56,7 @@ var minimap_size: float = 1.0
 var show_fps_counter: bool = false
 var minimal_hud: bool = false
 var auto_equip_best_weapon: bool = true
+var aimbot_enabled: bool = false
 
 # Audio QoL
 var mute_when_unfocused: bool = false
@@ -106,6 +107,7 @@ const REBINDABLE_ACTIONS: Array[String] = [
 	"buy_menu",
 	"scoreboard",
 	"toggle_netstats",
+	"toggle_aimbot",
 ]
 
 const KEYBIND_CATEGORIES: Array[Dictionary] = [
@@ -127,7 +129,7 @@ const KEYBIND_CATEGORIES: Array[Dictionary] = [
 	},
 	{
 		"title": "Communication & Interface",
-		"actions": ["ping", "buy_menu", "scoreboard", "toggle_netstats"],
+		"actions": ["ping", "buy_menu", "scoreboard", "toggle_netstats", "toggle_aimbot"],
 	},
 ]
 
@@ -158,6 +160,7 @@ const ACTION_DISPLAY_NAMES: Dictionary = {
 	"buy_menu": "Buy Menu",
 	"scoreboard": "Scoreboard",
 	"toggle_netstats": "Toggle Net Stats",
+	"toggle_aimbot": "Toggle Aimbot",
 }
 
 var _default_keybinds: Dictionary = {}
@@ -358,6 +361,7 @@ func load_settings(path: String = SETTINGS_PATH) -> void:
 	show_fps_counter = bool(cfg.get_value("gameplay", "show_fps_counter", show_fps_counter))
 	minimal_hud = bool(cfg.get_value("gameplay", "minimal_hud", minimal_hud))
 	auto_equip_best_weapon = bool(cfg.get_value("gameplay", "auto_equip_best_weapon", auto_equip_best_weapon))
+	aimbot_enabled = bool(cfg.get_value("gameplay", "aimbot_enabled", aimbot_enabled))
 
 	show_net_stats = bool(cfg.get_value("network", "show_net_stats", show_net_stats))
 	online_registry_url = str(cfg.get_value("network", "online_registry_url", online_registry_url)).strip_edges()
@@ -413,6 +417,7 @@ func save_settings(path: String = SETTINGS_PATH) -> Error:
 	cfg.set_value("gameplay", "show_fps_counter", show_fps_counter)
 	cfg.set_value("gameplay", "minimal_hud", minimal_hud)
 	cfg.set_value("gameplay", "auto_equip_best_weapon", auto_equip_best_weapon)
+	cfg.set_value("gameplay", "aimbot_enabled", aimbot_enabled)
 
 	cfg.set_value("network", "show_net_stats", show_net_stats)
 	cfg.set_value("network", "online_registry_url", online_registry_url.strip_edges())

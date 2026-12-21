@@ -50,6 +50,9 @@ var _last_hud_mm_h: float = -1.0
 var _last_minimal_hud: bool = false
 var _last_show_fps: bool = false
 var _last_show_net: bool = false
+var _aimbot_lbl: Label
+var _last_aimbot_on: bool = false
+var _last_aimbot_key: String = ""
 
 # Bottom bar (floating tabular numerals + razor-thin meters)
 var _hp_lbl: Label
@@ -225,14 +228,18 @@ func _sync_layout_from_settings(force: bool = false) -> void:
 	var is_min: bool = _setting_bool("minimal_hud", false)
 	var show_fps: bool = _setting_bool("show_fps_counter", false)
 	var show_net: bool = SettingsManager.show_net_stats
+	var aimbot_on: bool = _setting_bool("aimbot_enabled", false)
+	var aimbot_key: String = SettingsManager.get_keybind_label("toggle_aimbot")
 
-	if not force and absf(mm_h - _last_hud_mm_h) < 0.5 and is_min == _last_minimal_hud and show_fps == _last_show_fps and show_net == _last_show_net:
+	if not force and absf(mm_h - _last_hud_mm_h) < 0.5 and is_min == _last_minimal_hud and show_fps == _last_show_fps and show_net == _last_show_net and aimbot_on == _last_aimbot_on and aimbot_key == _last_aimbot_key:
 		return
 
 	_last_hud_mm_h = mm_h
 	_last_minimal_hud = is_min
 	_last_show_fps = show_fps
 	_last_show_net = show_net
+	_last_aimbot_on = aimbot_on
+	_last_aimbot_key = aimbot_key
 
 	# Dynamically anchor callout & practice panel cleanly below scaled minimap
 	if _callout_pill != null:
@@ -256,11 +263,23 @@ func _sync_layout_from_settings(force: bool = false) -> void:
 	if _ability_hint_pill != null:
 		_ability_hint_pill.visible = _hud_gameplay_visible and not is_min and not _last_ability_hint.is_empty()
 
-	# Coordinate top-right stack: FPS micro-counter -> NetStats -> Kill feed
+	# Coordinate top-right stack: FPS micro-counter -> NetStats -> Aimbot badge -> Kill feed
 	if _fps_ping_lbl != null:
 		_fps_ping_lbl.visible = _hud_gameplay_visible and show_fps
 		if show_fps:
 			_fps_accum = 0.35
+	var aimbot_top: float = 10.0
+	if show_net and show_fps:
+		aimbot_top = 92.0
+	elif show_net:
+		aimbot_top = 72.0
+	elif show_fps:
+		aimbot_top = 28.0
+	if _aimbot_lbl != null:
+		_aimbot_lbl.text = "AIMBOT ON [%s]" % aimbot_key
+		_aimbot_lbl.offset_top = aimbot_top
+		_aimbot_lbl.offset_bottom = aimbot_top + 16.0
+		_aimbot_lbl.visible = _hud_gameplay_visible and aimbot_on
 	if _kill_feed != null:
 		var kf_top: float = 16.0
 		if show_net and show_fps:
@@ -269,6 +288,8 @@ func _sync_layout_from_settings(force: bool = false) -> void:
 			kf_top = 78.0
 		elif show_fps:
 			kf_top = 36.0
+		if aimbot_on:
+			kf_top = maxf(kf_top, aimbot_top + 22.0)
 		_kill_feed.offset_top = kf_top
 		_kill_feed.offset_bottom = kf_top + 220.0
 
@@ -428,6 +449,18 @@ func _build_hud() -> void:
 	UITheme.apply_text_shadow(_fps_ping_lbl, 0.65, 0, 1)
 	_fps_ping_lbl.visible = false
 	add_child(_fps_ping_lbl)
+
+	# Aimbot status indicator (top-right, visible only while enabled)
+	_aimbot_lbl = UITheme.make_label("", 10, C_CORAL, HORIZONTAL_ALIGNMENT_RIGHT, UITheme.FontRole.UI_BOLD, 1)
+	_aimbot_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_aimbot_lbl.offset_left = -220
+	_aimbot_lbl.offset_right = -14
+	_aimbot_lbl.offset_top = 10
+	_aimbot_lbl.offset_bottom = 26
+	_aimbot_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UITheme.apply_text_shadow(_aimbot_lbl, 0.72, 0, 1)
+	_aimbot_lbl.visible = false
+	add_child(_aimbot_lbl)
 
 	# Kill feed top-right (flat horizontal rows, thin right status tick, inline weapon/HS)
 	_kill_feed = VBoxContainer.new()
@@ -1734,6 +1767,8 @@ func set_gameplay_hud_visible(show_it: bool) -> void:
 		_ability_hint_pill.visible = show_it and not _setting_bool("minimal_hud", false) and not _last_ability_hint.is_empty()
 	if _fps_ping_lbl != null:
 		_fps_ping_lbl.visible = show_it and _setting_bool("show_fps_counter", false)
+	if _aimbot_lbl != null:
+		_aimbot_lbl.visible = show_it and _setting_bool("aimbot_enabled", false)
 	if objective_progress != null and not show_it:
 		objective_progress.update_state(false, "", 0.0)
 

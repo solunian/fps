@@ -98,6 +98,7 @@ var _muted_by_focus: bool = false
 var _ping_mat: StandardMaterial3D = null
 var _ping_beam_mesh: CylinderMesh = null
 var _ping_head_mesh: BoxMesh = null
+var _aimbot_los_query: PhysicsRayQueryParameters3D = null
 
 func _ready() -> void:
 	_entities_root = Node3D.new()
@@ -680,6 +681,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif event.is_action_pressed("toggle_netstats"):
 				SettingsManager.show_net_stats = not SettingsManager.show_net_stats
 				SettingsManager.save_settings()
+			elif event.is_action_pressed("toggle_aimbot"):
+				_toggle_aimbot()
 			elif event.is_action_pressed("scoreboard"):
 				_scoreboard_open = true
 		elif GameState.is_offline_practice and kev_code == KEY_V and not _is_ui_blocking_mouse():
@@ -689,6 +692,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.is_action_pressed("toggle_netstats"):
 			SettingsManager.show_net_stats = not SettingsManager.show_net_stats
 			SettingsManager.save_settings()
+		elif event.is_action_pressed("toggle_aimbot"):
+			_toggle_aimbot()
 		elif event.is_action_pressed("scoreboard") and not _is_ui_blocking_mouse():
 			_scoreboard_open = true
 		elif not _get_local_player_alive() and mode.has_rounds() and not _is_ui_blocking_mouse():
@@ -706,6 +711,98 @@ func _get_local_player() -> PlayerController:
 func _get_local_player_alive() -> bool:
 	var lp: PlayerController = _get_local_player()
 	return lp != null and lp.health_comp.is_alive
+
+func _toggle_aimbot() -> void:
+	SettingsManager.aimbot_enabled = not SettingsManager.aimbot_enabled
+	SettingsManager.save_settings()
+	SettingsManager.settings_changed.emit()
+	if AudioManager != null:
+		AudioManager.play_2d("ui_click", -8.0)
+	if hud != null:
+		var state_txt: String = "ON" if SettingsManager.aimbot_enabled else "OFF"
+		var col: Color = UITheme.ACCENT if SettingsManager.aimbot_enabled else UITheme.TEXT_DIM
+		hud.show_banner("AIMBOT %s [%s]" % [state_txt, SettingsManager.get_keybind_label("toggle_aimbot")], 1.4, col)
+
+func _has_aimbot_los(space: PhysicsDirectSpaceState3D, from_pos: Vector3, to_pos: Vector3) -> bool:
+	if _aimbot_los_query == null:
+		_aimbot_los_query = PhysicsRayQueryParameters3D.new()
+		_aimbot_los_query.collision_mask = GameEnums.LAYER_WORLD | GameEnums.LAYER_SMOKE
+		_aimbot_los_query.collide_with_areas = true
+		_aimbot_los_query.collide_with_bodies = true
+	_aimbot_los_query.from = from_pos
+	_aimbot_los_query.to = to_pos
+	return space.intersect_ray(_aimbot_los_query).is_empty()
+
+func _apply_local_aimbot(local_p: PlayerController) -> void:
+	if local_p == null or local_p.equipped_ability != GameEnums.UtilityType.NONE:
+		return
+	var eye_pos: Vector3 = local_p.get_eye_position()
+	var current_fwd: Vector3 = -local_p.get_aim_basis().z.normalized()
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var is_ffa: bool = (GameState.game_mode == GameEnums.GameModeType.DEATHMATCH)
+
+	var best_dot: float = -2.0
+	var best_dir: Vector3 = Vector3.ZERO
+	var found: bool = false
+
+	# Check enemy players (including bots)
+	for other: PlayerController in _players_cache:
+		if other == null or other == local_p or not is_instance_valid(other):
+			continue
+		if not other.health_comp.is_alive:
+			continue
+		if not is_ffa and other.team == local_p.team:
+			continue
+		var target_pos: Vector3 = other.head_hitbox.global_position if other.head_hitbox != null else other.get_eye_position()
+		var to_target: Vector3 = target_pos - eye_pos
+		if to_target.length_squared() < 0.01:
+			continue
+		if not _has_aimbot_los(space, eye_pos, target_pos):
+			var body_pos: Vector3 = other.body_hitbox.global_position if other.body_hitbox != null else (other.global_position + Vector3(0.0, 1.1, 0.0))
+			if not _has_aimbot_los(space, eye_pos, body_pos):
+				continue
+			to_target = body_pos - eye_pos
+		var dir: Vector3 = to_target.normalized()
+		var alignment: float = current_fwd.dot(dir)
+		if alignment > best_dot:
+			best_dot = alignment
+			best_dir = dir
+			found = true
+
+	# Check practice range targets in offline practice mode
+	if GameState.is_offline_practice and map != null:
+		for t_node: Node3D in map.practice_targets:
+			if t_node == null or not is_instance_valid(t_node) or not (t_node is PracticeTarget):
+				continue
+			var pt: PracticeTarget = t_node as PracticeTarget
+			if not pt.is_alive():
+				continue
+			var target_pos: Vector3 = pt.get_head_position()
+			var to_target: Vector3 = target_pos - eye_pos
+			if to_target.length_squared() < 0.01:
+				continue
+			if not _has_aimbot_los(space, eye_pos, target_pos):
+				continue
+			var dir: Vector3 = to_target.normalized()
+			var alignment: float = current_fwd.dot(dir)
+			if alignment > best_dot:
+				best_dot = alignment
+				best_dir = dir
+				found = true
+
+	if not found:
+		return
+
+	var target_yaw: float = atan2(-best_dir.x, -best_dir.z)
+	var target_pitch: float = asin(clampf(best_dir.y, -1.0, 1.0))
+
+	# Compensate active recoil offset so sustained sprays stay locked on target
+	if local_p.weapon_ctrl != null and local_p.weapon_ctrl.recoil_offset.length_squared() > 0.0001:
+		target_yaw -= deg_to_rad(local_p.weapon_ctrl.recoil_offset.y)
+		target_pitch -= deg_to_rad(local_p.weapon_ctrl.recoil_offset.x)
+
+	local_p.aim_yaw = wrapf(target_yaw, -PI, PI)
+	local_p.aim_pitch = clampf(target_pitch, deg_to_rad(-89.0), deg_to_rad(89.0))
 
 func _toggle_pause() -> void:
 	if _results_open:
@@ -941,6 +1038,8 @@ func _physics_process(delta: float) -> void:
 	# 1. Local player input capture & client-side prediction
 	var local_p: PlayerController = _get_local_player()
 	if local_p != null and local_p.health_comp.is_alive:
+		if SettingsManager.aimbot_enabled and not local_p.is_bot and not local_p.input_blocked and not _is_ui_blocking_mouse():
+			_apply_local_aimbot(local_p)
 		_local_seq += 1
 		var inp: Dictionary = local_p.capture_and_clear_local_input(_local_seq)
 		if is_srv:
