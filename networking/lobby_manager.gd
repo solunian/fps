@@ -17,4 +17,12 @@ static func count_team(players: Dictionary, team: int) -> int:
 	return c
 
 static func get_host_address_display() -> String:
+	if not NetworkManager.online_room_code.is_empty():
+		var t_label: String = NetworkManager.transport_name(NetworkManager.transport_mode)
+		return "CODE: %s  ·  %s" % [NetworkManager.online_room_code, t_label]
+	return "%s:%d" % [NetworkManager.server_ip_hint, NetworkManager.active_port]
+
+static func get_copy_value() -> String:
+	if not NetworkManager.online_room_code.is_empty():
+		return NetworkManager.online_room_code
 	return "%s:%d" % [NetworkManager.server_ip_hint, NetworkManager.active_port]

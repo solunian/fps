@@ -21,6 +21,14 @@ var objective_visible: bool = false
 
 var _current_scale: float = 1.0
 var _rotate_mode: bool = false
+var _redraw_accum: float = 0.0
+var _last_drawn_pos: Vector3 = Vector3(99999.0, 0.0, 0.0)
+var _last_drawn_yaw: float = 99999.0
+var _last_drawn_mates: int = -1
+var _last_drawn_enemies: int = -1
+var _last_drawn_pings: int = -1
+var _last_drawn_obj_vis: bool = false
+var _last_drawn_obj_pos: Vector3 = Vector3.ZERO
 
 func _ready() -> void:
 	clip_contents = true
@@ -51,7 +59,16 @@ func set_map(m: MapBase) -> void:
 	queue_redraw()
 
 func update_data(p_pos: Vector3, p_yaw: float, p_team: int, mates: Array[Dictionary], enemies: Array[Vector3], obj_pos: Vector3, obj_vis: bool, active_pings: Array[Vector3] = []) -> void:
-	apply_settings()
+	var dirty: bool = (
+		p_pos.distance_squared_to(_last_drawn_pos) > 0.04
+		or absf(angle_difference(p_yaw, _last_drawn_yaw)) > 0.015
+		or local_team != p_team
+		or mates.size() != _last_drawn_mates
+		or enemies.size() != _last_drawn_enemies
+		or active_pings.size() != _last_drawn_pings
+		or obj_vis != _last_drawn_obj_vis
+		or obj_pos.distance_squared_to(_last_drawn_obj_pos) > 0.04
+	)
 	local_pos = p_pos
 	local_yaw = p_yaw
 	local_team = p_team
@@ -60,7 +77,17 @@ func update_data(p_pos: Vector3, p_yaw: float, p_team: int, mates: Array[Diction
 	objective_pos = obj_pos
 	objective_visible = obj_vis
 	pings = active_pings
-	queue_redraw()
+	_redraw_accum += get_process_delta_time()
+	if _redraw_accum >= 0.05 or (dirty and _redraw_accum >= 0.033):
+		_redraw_accum = 0.0
+		_last_drawn_pos = p_pos
+		_last_drawn_yaw = p_yaw
+		_last_drawn_mates = mates.size()
+		_last_drawn_enemies = enemies.size()
+		_last_drawn_pings = active_pings.size()
+		_last_drawn_obj_vis = obj_vis
+		_last_drawn_obj_pos = obj_pos
+		queue_redraw()
 
 func _world_to_map(wx: float, wz: float) -> Vector2:
 	var b: Rect2 = map_ref.world_bounds if map_ref != null else Rect2(-32, -28, 64, 56)

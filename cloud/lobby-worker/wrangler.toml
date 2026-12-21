@@ -1,0 +1,20 @@
+name = "fps-online-lobby"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+
+# Free-tier SQLite-backed Durable Objects (no paid plan required).
+[durable_objects]
+bindings = [
+  { name = "LOBBY_DIRECTORY", class_name = "LobbyDirectoryDO" },
+  { name = "RELAY_ROOM", class_name = "RelayRoomDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LobbyDirectoryDO", "RelayRoomDO"]
+
+[vars]
+ROOM_TTL_MS = "45000"
+MAX_PUBLIC_ROOMS = "200"
+MAX_RELAY_PEERS = "16"
+MAX_PACKET_BYTES = "65536"

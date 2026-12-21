@@ -24,6 +24,7 @@ static var _smoke_shader_fade: Shader = null
 static var _ring_shader: Shader = null
 static var _beam_shader: Shader = null
 static var _opaque_mat_shared: ShaderMaterial = null
+static var _noise_tex: ImageTexture = null
 
 static func prewarm() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -40,6 +41,7 @@ static func get_warmup_materials() -> Array[Material]:
 	_ensure_resources()
 	var fmat: ShaderMaterial = ShaderMaterial.new()
 	fmat.shader = _smoke_shader_fade
+	fmat.set_shader_parameter("noise_tex", _noise_tex)
 	fmat.set_shader_parameter("alpha_val", 0.5)
 	var rmat: ShaderMaterial = ShaderMaterial.new()
 	rmat.shader = _ring_shader
@@ -47,13 +49,44 @@ static func get_warmup_materials() -> Array[Material]:
 	bmat.shader = _beam_shader
 	return [_opaque_mat_shared, fmat, rmat, bmat]
 
+static func _build_noise_tex() -> ImageTexture:
+	var n1: FastNoiseLite = FastNoiseLite.new()
+	n1.seed = 4421
+	n1.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n1.frequency = 0.055
+	n1.fractal_octaves = 3
+	var n2: FastNoiseLite = FastNoiseLite.new()
+	n2.seed = 9187
+	n2.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n2.frequency = 0.095
+	n2.fractal_octaves = 2
+	var sz: int = 128
+	var img1: Image = n1.get_seamless_image(sz, sz, false, false, 0.16)
+	var img2: Image = n2.get_seamless_image(sz, sz, false, false, 0.16)
+	var out: PackedByteArray = PackedByteArray()
+	out.resize(sz * sz * 4)
+	var d1: PackedByteArray = img1.get_data()
+	var d2: PackedByteArray = img2.get_data()
+	var count: int = sz * sz
+	for i: int in range(count):
+		var o: int = i * 4
+		out[o] = d1[i]
+		out[o + 1] = d2[i]
+		out[o + 2] = d1[i]
+		out[o + 3] = 255
+	var img: Image = Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, out)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
 static func _ensure_resources() -> void:
+	if _noise_tex == null:
+		_noise_tex = _build_noise_tex()
 	if _smoke_mesh == null:
 		_smoke_mesh = SphereMesh.new()
 		_smoke_mesh.radius = 1.0
 		_smoke_mesh.height = 2.0
-		_smoke_mesh.radial_segments = 36
-		_smoke_mesh.rings = 24
+		_smoke_mesh.radial_segments = 24
+		_smoke_mesh.rings = 16
 	if _ring_plane_mesh == null:
 		_ring_plane_mesh = PlaneMesh.new()
 		_ring_plane_mesh.size = Vector2(2.0, 2.0)
@@ -71,35 +104,9 @@ static func _ensure_resources() -> void:
 shader_type spatial;
 render_mode unshaded, depth_draw_opaque, cull_disabled;
 
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+
 varying vec3 local_pos;
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float fbm(vec2 p) {
-	float v = 0.0;
-	float amp = 0.5;
-	for (int i = 0; i < 4; i++) {
-		v += amp * vnoise(p);
-		p = p * 2.04 + vec2(17.1, 31.7);
-		amp *= 0.5;
-	}
-	return v;
-}
 
 void vertex() {
 	local_pos = VERTEX;
@@ -107,20 +114,18 @@ void vertex() {
 
 void fragment() {
 	vec3 dir = normalize(local_pos);
-	float yaw = atan(dir.z, dir.x);
+	float yaw = atan(dir.z, dir.x) * 0.15915494;
 	float height = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
 
-	// Layered domain-warped swirling volumetric brushstroke coordinates
-	vec2 flow1 = vec2(yaw * 1.40 - dir.y * 2.75 + TIME * 0.13, dir.y * 3.6 + yaw * 0.50 - TIME * 0.045);
-	float n1 = fbm(flow1);
-	vec2 flow2 = vec2(yaw * 2.25 - dir.y * 4.20 - TIME * 0.085, dir.y * 5.4 + yaw * 0.80 + TIME * 0.04) + vec2(n1 * 1.35, -n1 * 0.70);
-	float n2 = fbm(flow2);
-	vec2 flow3 = vec2(yaw * 3.6 + dir.y * 1.8 + TIME * 0.06, dir.y * 7.2 - TIME * 0.05) + vec2(n2 * 0.9, n1 * 0.6);
-	float n3 = vnoise(flow3);
+	// Fast hardware-filtered tileable noise lookups (replaces 9 octaves of ALU fbm)
+	vec2 uv1 = vec2(yaw * 1.4 - dir.y * 0.42 + TIME * 0.022, dir.y * 0.58 + yaw * 0.16 - TIME * 0.008);
+	vec2 s1 = texture(noise_tex, uv1).rg;
+	vec2 uv2 = vec2(yaw * 2.2 - dir.y * 0.65 - TIME * 0.015, dir.y * 0.85 + TIME * 0.007) + vec2(s1.r * 0.24, -s1.r * 0.14);
+	vec2 s2 = texture(noise_tex, uv2).rg;
 
-	float streak = sin((dir.y * 8.4 - yaw * 2.2) + n1 * 4.0 + TIME * 0.22) * 0.5 + 0.5;
-	float ridge = 1.0 - abs(n2 * 2.0 - 1.0);
-	float puff = clamp(mix(n1, n2, 0.52) * 0.62 + streak * 0.24 + ridge * 0.14 + (n3 - 0.5) * 0.10, 0.0, 1.0);
+	float streak = sin((dir.y * 8.4 - yaw * 13.8) + s1.r * 4.0 + TIME * 0.22) * 0.5 + 0.5;
+	float ridge = 1.0 - abs(s2.r * 2.0 - 1.0);
+	float puff = clamp(mix(s1.r, s2.r, 0.52) * 0.62 + streak * 0.24 + ridge * 0.14 + (s2.g - 0.5) * 0.10, 0.0, 1.0);
 
 	// Cohesive warm sandstone-to-ivory volumetric palette with subtly cool grounded troughs
 	vec3 deep_shadow = vec3(0.32, 0.24, 0.20);
@@ -137,18 +142,14 @@ void fragment() {
 	col *= mix(0.76, 1.04, smoothstep(0.06, 0.78, height));
 
 	// Subtle layered rim shading for volumetric shell separation
-	vec3 n = normalize(NORMAL);
-	vec3 v = normalize(VIEW);
-	float ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
+	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
 	float fres = pow(1.0 - ndv, 2.2);
 
 	if (!FRONT_FACING) {
-		// Hollow interior: calm slightly dimmer muted tone so players inside feel enclosed cleanly
-		float inner_band = 0.5 + 0.5 * sin(dir.y * 6.5 + n1 * 3.0 - TIME * 0.18);
+		float inner_band = 0.5 + 0.5 * sin(dir.y * 6.5 + s1.r * 3.0 - TIME * 0.18);
 		vec3 inner_col = mix(vec3(0.30, 0.24, 0.20), vec3(0.48, 0.38, 0.30), inner_band * 0.45 + height * 0.35);
 		col = mix(col, inner_col, 0.62);
 	} else {
-		// Soft cool-taupe outer contour blended with warm backlit rim crest
 		vec3 rim_tint = mix(mid_taupe * 0.78, top_light * 0.95, crown * 0.75);
 		col = mix(col, rim_tint, fres * 0.46);
 	}
@@ -159,42 +160,16 @@ void fragment() {
 	if _opaque_mat_shared == null:
 		_opaque_mat_shared = ShaderMaterial.new()
 		_opaque_mat_shared.shader = _smoke_shader_opaque
+		_opaque_mat_shared.set_shader_parameter("noise_tex", _noise_tex)
 	if _smoke_shader_fade == null:
 		_smoke_shader_fade = Shader.new()
 		_smoke_shader_fade.code = """
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform float alpha_val = 1.0;
 
 varying vec3 local_pos;
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float fbm(vec2 p) {
-	float v = 0.0;
-	float amp = 0.5;
-	for (int i = 0; i < 3; i++) {
-		v += amp * vnoise(p);
-		p = p * 2.05 + vec2(13.7, 29.1);
-		amp *= 0.5;
-	}
-	return v;
-}
 
 void vertex() {
 	local_pos = VERTEX;
@@ -202,14 +177,13 @@ void vertex() {
 
 void fragment() {
 	vec3 dir = normalize(local_pos);
-	float yaw = atan(dir.z, dir.x);
+	float yaw = atan(dir.z, dir.x) * 0.15915494;
 	float height = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
-	vec2 flow = vec2(yaw * 1.65 - dir.y * 2.9 + TIME * 0.16, dir.y * 4.0 + TIME * 0.10);
-	float n = fbm(flow);
-	float streak = sin((dir.y * 8.4 - yaw * 2.2) + n * 3.8 + TIME * 0.24) * 0.5 + 0.5;
+	vec2 flow = vec2(yaw * 1.65 - dir.y * 0.46 + TIME * 0.025, dir.y * 0.64 + TIME * 0.016);
+	float n = texture(noise_tex, flow).r;
+	float streak = sin((dir.y * 8.4 - yaw * 13.8) + n * 3.8 + TIME * 0.24) * 0.5 + 0.5;
 	float puff = clamp(n * 0.72 + streak * 0.28, 0.0, 1.0);
 	vec3 col = mix(vec3(0.34, 0.25, 0.20), vec3(0.86, 0.72, 0.56), smoothstep(0.18, 0.86, puff * 0.75 + height * 0.35));
-	// Noise-eroded soft wispy dissipation from lower skirt upward
 	float thresh = 1.0 - alpha_val;
 	float dissolve = smoothstep(thresh - 0.28, thresh + 0.22, n * 0.75 + height * 0.35);
 	float base_fade = smoothstep(0.0, 0.35, alpha_val);
@@ -361,6 +335,7 @@ func _physics_process(delta: float) -> void:
 			_fading = true
 			_fade_mat = ShaderMaterial.new()
 			_fade_mat.shader = _smoke_shader_fade
+			_fade_mat.set_shader_parameter("noise_tex", _noise_tex)
 			_visual.material_override = _fade_mat
 		var fade_a: float = clampf((duration - _timer) / 1.65, 0.0, 1.0)
 		if _fade_mat != null:

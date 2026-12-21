@@ -17,13 +17,18 @@ static var _decal_wall_mat: StandardMaterial3D = null
 static var _decal_hit_mat: StandardMaterial3D = null
 static var _dust_mat: StandardMaterial3D = null
 static var _spark_mat: StandardMaterial3D = null
+static var _decal_pool: Array[ImpactFX] = []
+static var _hit_pool: Array[ImpactFX] = []
+const MAX_HIT_POOL: int = 16
+const SPARK_COUNT: int = 3
 
 var _lifetime: float = 6.5
+var _decal_node: MeshInstance3D = null
 var _spark_nodes: Array[MeshInstance3D] = []
 var _spark_vels: Array[Vector3] = []
-var _spark_mats: Array[StandardMaterial3D] = []
 var _spark_ages: Array[float] = []
 var _spark_lives: Array[float] = []
+var _spark_mat_inst: StandardMaterial3D = null
 var _dust_node: MeshInstance3D = null
 var _dust_mat_inst: StandardMaterial3D = null
 var _dust_timer: float = 0.0
@@ -193,104 +198,171 @@ static func _ensure_shared() -> void:
 	_spark_mat.albedo_texture = spark_tex
 	_spark_mat.albedo_color = Color(1.0, 0.92, 0.70, 0.96)
 
+static func _acquire_wall_fx(parent: Node) -> ImpactFX:
+	# First reuse an expired/inactive pooled node belonging to this parent
+	while not _decal_pool.is_empty():
+		var cand: ImpactFX = _decal_pool.pop_back() as ImpactFX
+		if cand == null or not is_instance_valid(cand) or not cand.is_inside_tree():
+			continue
+		if cand.get_parent() != parent:
+			cand.queue_free()
+			continue
+		cand.visible = true
+		cand.set_process(true)
+		return cand
+	# If at decal cap, recycle the oldest active decal directly (zero node churn!)
+	while _active_decals.size() >= MAX_WORLD_DECALS:
+		var old_ref: WeakRef = _active_decals.pop_front() as WeakRef
+		var old_node: ImpactFX = old_ref.get_ref() as ImpactFX
+		if old_node != null and is_instance_valid(old_node) and old_node.is_inside_tree() and old_node.get_parent() == parent:
+			old_node.visible = true
+			old_node.set_process(true)
+			return old_node
+		if old_node != null and is_instance_valid(old_node):
+			old_node.queue_free()
+	var node: ImpactFX = ImpactFX.new()
+	node._is_player_hit = false
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = _quad_mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.material_override = _decal_wall_mat
+	node._decal_node = mi
+	node.add_child(mi)
+
+	var dust: MeshInstance3D = MeshInstance3D.new()
+	dust.mesh = _dust_mesh
+	dust.material_override = _dust_mat.duplicate() as StandardMaterial3D
+	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node._dust_node = dust
+	node._dust_mat_inst = dust.material_override as StandardMaterial3D
+	node.add_child(dust)
+
+	# Single shared material instance for all sparks in this impact burst
+	node._spark_mat_inst = _spark_mat.duplicate() as StandardMaterial3D
+	for _i: int in range(SPARK_COUNT):
+		var sp: MeshInstance3D = MeshInstance3D.new()
+		sp.mesh = _spark_mesh
+		sp.material_override = node._spark_mat_inst
+		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(sp)
+		node._spark_nodes.append(sp)
+		node._spark_vels.append(Vector3.ZERO)
+		node._spark_ages.append(0.0)
+		node._spark_lives.append(SPARK_DURATION)
+	parent.add_child(node)
+	return node
+
+static func _acquire_hit_fx(parent: Node) -> ImpactFX:
+	while not _hit_pool.is_empty():
+		var cand: ImpactFX = _hit_pool.pop_back() as ImpactFX
+		if cand == null or not is_instance_valid(cand) or not cand.is_inside_tree():
+			continue
+		if cand.get_parent() != parent:
+			cand.queue_free()
+			continue
+		cand.visible = true
+		cand.set_process(true)
+		return cand
+	var node: ImpactFX = ImpactFX.new()
+	node._is_player_hit = true
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = _quad_mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var hmat: StandardMaterial3D = _decal_hit_mat.duplicate() as StandardMaterial3D
+	mi.material_override = hmat
+	node._hit_decal_node = mi
+	node._hit_decal_mat_inst = hmat
+	node.add_child(mi)
+	parent.add_child(node)
+	return node
+
+func _recycle() -> void:
+	visible = false
+	set_process(false)
+	if _is_player_hit:
+		if _hit_pool.size() < MAX_HIT_POOL and is_inside_tree():
+			_hit_pool.append(self)
+		else:
+			queue_free()
+	else:
+		if _decal_pool.size() < MAX_WORLD_DECALS and is_inside_tree():
+			_decal_pool.append(self)
+		else:
+			queue_free()
+
 static func spawn_decal(parent: Node, hit_pos: Vector3, hit_normal: Vector3, is_player: bool = false) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	_ensure_shared()
 
-	# Cap active world decals for rock-solid FPS during extended firefights
-	if not is_player:
-		while _active_decals.size() >= MAX_WORLD_DECALS:
-			var old_ref: WeakRef = _active_decals.pop_front() as WeakRef
-			var old_node: Node = old_ref.get_ref() as Node
-			if old_node != null and is_instance_valid(old_node):
-				old_node.queue_free()
-
 	var nrm: Vector3 = hit_normal.normalized() if hit_normal.length_squared() > 0.0001 else Vector3.UP
-	var node: ImpactFX = ImpactFX.new()
-	parent.add_child(node)
-	node.global_position = hit_pos + nrm * 0.013
 	var up: Vector3 = Vector3.UP if absf(nrm.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
-	# QuadMesh front face is +Z, and look_at aligns -Z toward target -> point -Z into the surface so +Z faces outward!
-	node.look_at(node.global_position - nrm, up)
-
-	var mi: MeshInstance3D = MeshInstance3D.new()
-	mi.mesh = _quad_mesh
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if is_player:
-		node._is_player_hit = true
-		node._lifetime = HIT_DURATION
-		var hmat: StandardMaterial3D = _decal_hit_mat.duplicate() as StandardMaterial3D
-		mi.material_override = hmat
-		mi.scale = Vector3.ONE * 0.95
-		node._hit_decal_node = mi
-		node._hit_decal_mat_inst = hmat
-		node.add_child(mi)
+		var hnode: ImpactFX = _acquire_hit_fx(parent)
+		hnode.global_position = hit_pos + nrm * 0.013
+		hnode.look_at(hnode.global_position - nrm, up)
+		hnode._lifetime = HIT_DURATION
+		hnode._hit_age = 0.0
+		if hnode._hit_decal_node != null:
+			hnode._hit_decal_node.scale = Vector3.ONE * 0.95
+		if hnode._hit_decal_mat_inst != null:
+			hnode._hit_decal_mat_inst.albedo_color.a = 0.95
 		return
 
-	mi.material_override = _decal_wall_mat
-	mi.rotation.z = randf() * TAU
-	var sc: float = randf_range(0.88, 1.16)
-	mi.scale = Vector3(sc, sc, 1.0)
+	var node: ImpactFX = _acquire_wall_fx(parent)
+	node.global_position = hit_pos + nrm * 0.013
+	# QuadMesh front face is +Z, and look_at aligns -Z toward target -> point -Z into the surface so +Z faces outward!
+	node.look_at(node.global_position - nrm, up)
+	node._lifetime = 6.5
+
+	if node._decal_node != null:
+		node._decal_node.rotation.z = randf() * TAU
+		var sc: float = randf_range(0.88, 1.16)
+		node._decal_node.scale = Vector3(sc, sc, 1.0)
 	_active_decals.append(weakref(node))
-	node.add_child(mi)
 
-	# Restrained normal-aligned dust puff billboard for world impacts
-	var dust: MeshInstance3D = MeshInstance3D.new()
-	dust.mesh = _dust_mesh
-	var dmat: StandardMaterial3D = _dust_mat.duplicate() as StandardMaterial3D
-	dust.material_override = dmat
-	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	dust.position = Vector3(0.0, 0.0, 0.045)
-	dust.rotation.z = randf() * TAU
-	dust.scale = Vector3.ONE * 0.36
-	node.add_child(dust)
-	node._dust_node = dust
-	node._dust_mat_inst = dmat
-	node._dust_timer = DUST_DURATION
-	node._dust_duration = DUST_DURATION
+	if node._dust_node != null:
+		node._dust_node.visible = true
+		node._dust_node.position = Vector3(0.0, 0.0, 0.045)
+		node._dust_node.rotation.z = randf() * TAU
+		node._dust_node.scale = Vector3.ONE * 0.36
+		if node._dust_mat_inst != null:
+			node._dust_mat_inst.albedo_color.a = 0.50
+		node._dust_timer = DUST_DURATION
+		node._dust_duration = DUST_DURATION
 
-	# Directional hot sparks with gravity & velocity-aligned orientation (world-hit juice)
-	var spark_count: int = 4
-	for _i: int in range(spark_count):
-		var sp: MeshInstance3D = MeshInstance3D.new()
-		sp.mesh = _spark_mesh
-		var smat: StandardMaterial3D = _spark_mat.duplicate() as StandardMaterial3D
-		sp.material_override = smat
-		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if node._spark_mat_inst != null:
+		node._spark_mat_inst.albedo_color.a = 0.96
+	for i: int in range(node._spark_nodes.size()):
+		var sp: MeshInstance3D = node._spark_nodes[i]
+		sp.visible = true
 		sp.position = Vector3(0.0, 0.0, 0.025)
 		var out_speed: float = randf_range(2.4, 4.6)
 		var cone: Vector3 = Vector3(randf_range(-0.92, 0.92), randf_range(-0.72, 1.08), randf_range(0.55, 1.15)).normalized()
-		var vel_local: Vector3 = cone * out_speed
-		node.add_child(sp)
-		node._spark_nodes.append(sp)
-		node._spark_vels.append(vel_local)
-		node._spark_mats.append(smat)
-		node._spark_ages.append(0.0)
-		node._spark_lives.append(randf_range(0.14, SPARK_DURATION))
+		node._spark_vels[i] = cone * out_speed
+		node._spark_ages[i] = 0.0
+		node._spark_lives[i] = randf_range(0.14, SPARK_DURATION)
 
 func _process(delta: float) -> void:
 	if _is_player_hit:
 		_hit_age += delta
 		var u: float = clampf(_hit_age / HIT_DURATION, 0.0, 1.0)
-		if _hit_decal_node != null and is_instance_valid(_hit_decal_node):
+		if _hit_decal_node != null:
 			var pop: float = lerpf(0.70, 2.05, 1.0 - (1.0 - u) * (1.0 - u))
 			_hit_decal_node.scale = Vector3(pop, pop, 1.0)
 		if _hit_decal_mat_inst != null:
 			_hit_decal_mat_inst.albedo_color.a = 0.95 * pow(1.0 - u, 1.6)
 		_lifetime -= delta
 		if _lifetime <= 0.0:
-			queue_free()
+			_recycle()
 		return
 
 	# Dust puff expand + soft drift + fade
 	if _dust_timer > 0.0:
 		_dust_timer = maxf(0.0, _dust_timer - delta)
-		if _dust_node != null and is_instance_valid(_dust_node):
+		if _dust_node != null:
 			if _dust_timer <= 0.0:
-				_dust_node.queue_free()
-				_dust_node = null
-				_dust_mat_inst = null
+				_dust_node.visible = false
 			else:
 				var du: float = 1.0 - (_dust_timer / _dust_duration)
 				var d_ease: float = 1.0 - pow(1.0 - du, 2.4)
@@ -301,20 +373,20 @@ func _process(delta: float) -> void:
 					_dust_mat_inst.albedo_color.a = 0.50 * pow(1.0 - du, 1.55)
 
 	# Gravity-arcing velocity-aligned hot sparks
+	var any_spark: bool = false
 	if not _spark_nodes.is_empty():
 		var local_grav: Vector3 = global_transform.basis.inverse() * Vector3(0.0, -SPARK_GRAVITY, 0.0)
-		var any_alive: bool = false
+		var max_alpha: float = 0.0
 		for i: int in range(_spark_nodes.size()):
 			var sp: MeshInstance3D = _spark_nodes[i]
-			if sp == null or not is_instance_valid(sp):
+			if not sp.visible:
 				continue
 			var age: float = _spark_ages[i] + delta
 			var life: float = _spark_lives[i]
 			if age >= life:
-				sp.queue_free()
-				_spark_nodes[i] = null
+				sp.visible = false
 				continue
-			any_alive = true
+			any_spark = true
 			_spark_ages[i] = age
 			var vel: Vector3 = _spark_vels[i] + local_grav * delta
 			vel *= maxf(0.0, 1.0 - delta * 2.8)
@@ -324,8 +396,7 @@ func _process(delta: float) -> void:
 			var spd: float = vel.length()
 			if spd > 0.05:
 				var vdir: Vector3 = vel / spd
-				var cam_dir: Vector3 = Vector3(0.0, 0.0, 1.0)
-				var sx: Vector3 = vdir.cross(cam_dir)
+				var sx: Vector3 = vdir.cross(Vector3.BACK)
 				if sx.length_squared() < 0.0001:
 					sx = vdir.cross(Vector3.RIGHT)
 				sx = sx.normalized()
@@ -334,14 +405,10 @@ func _process(delta: float) -> void:
 				var len_sc: float = lerpf(1.15, 0.30, t) * clampf(spd / 3.4, 0.35, 1.25)
 				var w_sc: float = lerpf(1.0, 0.45, t)
 				sp.transform.basis = Basis(sx * w_sc, vdir * len_sc, sz)
-				_spark_mats[i].albedo_color.a = 0.96 * pow(1.0 - t, 1.35)
-		if not any_alive:
-			_spark_nodes.clear()
-			_spark_vels.clear()
-			_spark_mats.clear()
-			_spark_ages.clear()
-			_spark_lives.clear()
+				max_alpha = maxf(max_alpha, 0.96 * pow(1.0 - t, 1.35))
+		if any_spark and _spark_mat_inst != null:
+			_spark_mat_inst.albedo_color.a = max_alpha
 
 	_lifetime -= delta
 	if _lifetime <= 0.0:
-		queue_free()
+		_recycle()

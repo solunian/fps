@@ -1,0 +1,21 @@
+services:
+  fps-server:
+    build:
+      context: ../..
+      dockerfile: cloud/dedicated/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${FPS_PORT:-27015}:${FPS_PORT:-27015}/udp"
+      - "${FPS_PORT:-27015}:${FPS_PORT:-27015}/tcp"
+    environment:
+      FPS_MODE: ${FPS_MODE:-competitive}
+      FPS_MAP: ${FPS_MAP:-ascent}
+      FPS_PORT: ${FPS_PORT:-27015}
+      FPS_MAX_PLAYERS: ${FPS_MAX_PLAYERS:-10}
+      FPS_TRANSPORT: ${FPS_TRANSPORT:-enet}
+      FPS_ONLINE: ${FPS_ONLINE:-1}
+      FPS_PUBLIC: ${FPS_PUBLIC:-1}
+      FPS_SERVER_NAME: ${FPS_SERVER_NAME:-FPS Always Free Server}
+      FPS_PUBLIC_HOST: ${FPS_PUBLIC_HOST:-}
+      FPS_WS_URL: ${FPS_WS_URL:-}
+      FPS_REGISTRY_URL: ${FPS_REGISTRY_URL:-}

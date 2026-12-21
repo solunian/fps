@@ -33,6 +33,11 @@ func _ready() -> void:
 	add_child(_label)
 	_sync_position()
 	visible = SettingsManager.show_net_stats
+	if not SettingsManager.settings_changed.is_connected(_on_settings_changed):
+		SettingsManager.settings_changed.connect(_on_settings_changed)
+
+func _on_settings_changed() -> void:
+	_sync_position()
 
 func _sync_position() -> void:
 	var fps_val: Variant = SettingsManager.get("show_fps_counter")
@@ -49,7 +54,6 @@ func _process(delta: float) -> void:
 		_accum = 0.25
 	if not show_it or _label == null:
 		return
-	_sync_position()
 	_accum += delta
 	if _accum >= 0.25:
 		_accum = 0.0

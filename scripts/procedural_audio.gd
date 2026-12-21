@@ -962,19 +962,19 @@ static func _synth_ballistic_shot(
 	rng.seed = seed_val
 
 	# Bass-forward "thonk" tuning applied across all ballistic gunshots (zero pitch whine)
-	var eff_crack_gain: float = crack_gain * 0.96
-	var eff_air_edge_gain: float = air_edge_gain * 0.85
-	var eff_bark_gain: float = bark_gain * 0.96
+	var eff_crack_gain: float = crack_gain * 1.02
+	var eff_air_edge_gain: float = air_edge_gain * 0.88
+	var eff_bark_gain: float = bark_gain * 1.02
 	var eff_blast_fc_lo: float = maxf(145.0, blast_fc_lo * 0.78)
 	var eff_blast_gain: float = blast_gain * 1.04
 	var eff_sub_gain: float = maxf(sub_gain * 1.28, 0.78 if is_silenced else 0.92)
-	var eff_sub_decay: float = maxf(11.0, sub_decay * 0.78)
+	var eff_sub_decay: float = maxf(11.5, sub_decay * 0.80)
 	var eff_rumble_fc: float = minf(rumble_fc * 1.05, 175.0)
-	var eff_rumble_gain: float = rumble_gain * 1.22
-	var eff_rumble_decay: float = maxf(7.2, rumble_decay * 0.82)
+	var eff_rumble_gain: float = rumble_gain * 1.15
+	var eff_rumble_decay: float = maxf(7.5, rumble_decay * 0.84)
 	var thonk_fc: float = clampf(sub_hi * 1.42, 130.0, 188.0)
-	var thonk_gain: float = (0.48 if is_silenced else 0.62) * (0.85 + clampf(sub_gain, 0.45, 1.4) * 0.30)
-	var thonk_decay: float = maxf(16.0, eff_sub_decay * 1.30)
+	var thonk_gain: float = (0.52 if is_silenced else 0.68) * (0.85 + clampf(sub_gain, 0.45, 1.4) * 0.32)
+	var thonk_decay: float = maxf(16.0, eff_sub_decay * 1.28)
 	var eff_target_rms: float = target_rms * (1.12 if is_silenced else 1.06)
 
 	# Precompute Chamberlin 2-pole SVF coefficients (safely clamped f <= 0.65)
@@ -998,7 +998,7 @@ static func _synth_ballistic_shot(
 	var nwave_dur_s: float = nwave_ms * 0.001
 	var inv_attack: float = 1.0 / maxf(attack_s, 0.0001)
 	var sub_hi_clamped: float = minf(sub_hi * 1.06, 145.0)
-	var sub_lo_clamped: float = maxf(32.0, minf(sub_lo * 0.90, sub_hi_clamped))
+	var sub_lo_clamped: float = maxf(40.0, minf(sub_lo * 0.94, sub_hi_clamped))
 	var sub_span: float = sub_hi_clamped - sub_lo_clamped
 	var sub_freq_k: float = maxf(eff_sub_decay * 1.05, 16.0)
 
@@ -1217,7 +1217,7 @@ static func _synth_ballistic_shot(
 		# Warm 2-pole low-shelf boost (~165 Hz) for thick chest-slamming bass across all guns
 		shelf_lp1 += f_shelf * (out - shelf_lp1)
 		shelf_lp2 += f_shelf * (shelf_lp1 - shelf_lp2)
-		out += shelf_lp2 * 0.42
+		out += shelf_lp2 * 0.36
 		samples[i] = out
 		sum_sq += out * out
 		var ax: float = absf(out)

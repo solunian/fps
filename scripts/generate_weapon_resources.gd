@@ -340,9 +340,9 @@ func _init() -> void:
 	phantom.ads_fire_rate_mult = 0.90
 	phantom.ads_spread_multiplier = 0.45
 	phantom.recoil_pattern = PackedVector2Array([
-		# First 5 shots are recoilless (shots 1..5 fire at 0,0)
-		Vector2(0.0, 0.0), Vector2(0.0, 0.0), Vector2(0.0, 0.0), Vector2(0.0, 0.0),
-		# Shots 6..12 climb smoothly to ~5.40 deg max
+		# Light first-shot kick (0.25 deg), then flat through shot 5
+		Vector2(0.25, 0.0), Vector2(0.0, 0.0), Vector2(0.0, 0.0), Vector2(0.0, 0.0),
+		# Shots 6..12 climb smoothly to ~5.65 deg max
 		Vector2(0.70, 0.0), Vector2(0.84, 0.08), Vector2(0.90, 0.16), Vector2(0.88, -0.14),
 		Vector2(0.80, -0.10), Vector2(0.70, 0.0), Vector2(0.58, 0.0),
 		# Maxed out after 12 shots: pure side-to-side sway (zero net drift)
@@ -378,9 +378,9 @@ func _init() -> void:
 	vandal.ads_fire_rate_mult = 0.90
 	vandal.ads_spread_multiplier = 0.45
 	vandal.recoil_pattern = PackedVector2Array([
-		# First 3 shots are recoilless (shots 1..3 fire at 0,0)
-		Vector2(0.0, 0.0), Vector2(0.0, 0.0),
-		# Shots 4..12 climb smoothly to ~7.50 deg max
+		# Light first-shot kick (0.35 deg), then flat through shot 3
+		Vector2(0.35, 0.0), Vector2(0.0, 0.0),
+		# Shots 4..12 climb smoothly to ~7.85 deg max
 		Vector2(0.84, 0.0), Vector2(0.98, -0.08), Vector2(1.06, 0.12), Vector2(1.06, 0.22),
 		Vector2(0.98, 0.24), Vector2(0.84, -0.22), Vector2(0.68, -0.28), Vector2(0.56, 0.0),
 		Vector2(0.50, 0.0),

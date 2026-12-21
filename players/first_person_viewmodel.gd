@@ -114,7 +114,6 @@ static func get_warmup_materials() -> Array[Material]:
 
 func _ready() -> void:
 	_ensure_mats()
-	_build_overlay_viewport()
 	visibility_changed.connect(_sync_overlay_visibility)
 	_gun_holder = Node3D.new()
 	_gun_holder.position = _base_pos
@@ -126,7 +125,9 @@ func _ready() -> void:
 	_set_render_layer_recursive(_gun_holder)
 	_sync_overlay_visibility()
 
-func _build_overlay_viewport() -> void:
+func _ensure_overlay_viewport() -> void:
+	if _vm_layer != null:
+		return
 	_vm_layer = CanvasLayer.new()
 	_vm_layer.layer = -1
 
@@ -162,6 +163,8 @@ static func _set_render_layer_recursive(node: Node) -> void:
 
 func _sync_overlay_visibility() -> void:
 	var show_vm: bool = visible and is_inside_tree()
+	if show_vm and _vm_layer == null:
+		_ensure_overlay_viewport()
 	if _vm_layer != null:
 		_vm_layer.visible = show_vm
 	if _vm_viewport != null:
@@ -354,15 +357,15 @@ func _build_muzzle_flash() -> void:
 	plume_v.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_muzzle_flash.add_child(plume_v)
 
-	# 4. Brief warm OmniLight3D pulse illuminating barrel, gloves & nearby walls (no shadows!)
+	# 4. Brief warm OmniLight3D pulse illuminating barrel & gloves only (no world re-light stutter or shadows!)
 	_muzzle_light = OmniLight3D.new()
 	_muzzle_light.position = Vector3(0.0, 0.03, -0.07)
 	_muzzle_light.light_color = Color(1.0, 0.80, 0.48)
 	_muzzle_light.light_energy = 0.0
-	_muzzle_light.omni_range = 3.2
+	_muzzle_light.omni_range = 2.4
 	_muzzle_light.omni_attenuation = 1.65
 	_muzzle_light.shadow_enabled = false
-	_muzzle_light.light_cull_mask = VIEWMODEL_LAYER_BIT | 1
+	_muzzle_light.light_cull_mask = VIEWMODEL_LAYER_BIT
 	_muzzle_light.visible = false
 	_muzzle_flash.add_child(_muzzle_light)
 
@@ -473,6 +476,11 @@ func set_warmup_show_all(show_all: bool) -> void:
 				node.visible = true
 			else:
 				node.visible = (str(wid_v) == _current_weapon_id and _ability_utype == GameEnums.UtilityType.NONE)
+	if _muzzle_flash != null:
+		_muzzle_flash.visible = show_all
+	if _muzzle_light != null:
+		_muzzle_light.visible = show_all
+		_muzzle_light.light_energy = 1.0 if show_all else 0.0
 
 func set_weapon(w: WeaponResource) -> void:
 	if w == null:

@@ -41,7 +41,6 @@ static var _enemy_accent_mat: StandardMaterial3D = null
 static var _enemy_glow_mat: StandardMaterial3D = null
 static var _enemy_overlay_mat: ShaderMaterial = null
 static var _enemy_outline_core_mat: ShaderMaterial = null
-static var _enemy_outline_halo_mat: ShaderMaterial = null
 static var _settings_connected: bool = false
 static var _team_accent_cache: Dictionary = {}
 static var _team_glow_cache: Dictionary = {}
@@ -124,7 +123,7 @@ static func get_warmup_materials() -> Array[Material]:
 	if DisplayServer.get_name() == "headless":
 		return []
 	prewarm()
-	var out: Array[Material] = [_jacket_mat, _pants_mat, _gear_mat, _boot_mat, _skin_mat, _visor_mat, _metal_mat, _flash_mat, _shadow_mat, _enemy_accent_mat, _enemy_glow_mat, _enemy_overlay_mat, _enemy_outline_core_mat, _enemy_outline_halo_mat]
+	var out: Array[Material] = [_jacket_mat, _pants_mat, _gear_mat, _boot_mat, _skin_mat, _visor_mat, _metal_mat, _flash_mat, _shadow_mat, _enemy_accent_mat, _enemy_glow_mat, _enemy_overlay_mat, _enemy_outline_core_mat]
 	for v: Variant in _team_accent_cache.values():
 		out.append(v as Material)
 	for v: Variant in _team_glow_cache.values():
@@ -214,21 +213,12 @@ static func _ensure_shared_mats() -> void:
 	_enemy_outline_core_mat = ShaderMaterial.new()
 	_enemy_outline_core_mat.shader = outline_sh
 	_enemy_outline_core_mat.set_shader_parameter("outline_color", hl_col)
-	_enemy_outline_core_mat.set_shader_parameter("outline_width", 0.015)
-	_enemy_outline_core_mat.set_shader_parameter("glow_intensity", 1.35)
-	_enemy_outline_core_mat.set_shader_parameter("alpha_strength", 0.95)
+	_enemy_outline_core_mat.set_shader_parameter("outline_width", 0.018)
+	_enemy_outline_core_mat.set_shader_parameter("glow_intensity", 1.42)
+	_enemy_outline_core_mat.set_shader_parameter("alpha_strength", 0.92)
 
-	var halo_sh: Shader = Shader.new()
-	halo_sh.code = ENEMY_HALO_SHADER_CODE
-	_enemy_outline_halo_mat = ShaderMaterial.new()
-	_enemy_outline_halo_mat.shader = halo_sh
-	_enemy_outline_halo_mat.set_shader_parameter("outline_color", hl_col)
-	_enemy_outline_halo_mat.set_shader_parameter("outline_width", 0.036)
-	_enemy_outline_halo_mat.set_shader_parameter("glow_intensity", 0.95)
-	_enemy_outline_halo_mat.set_shader_parameter("alpha_strength", 0.42)
-
-	# Chain passes: inner Fresnel rim -> crisp glowing core outline -> soft outer bloom halo
-	_enemy_outline_core_mat.next_pass = _enemy_outline_halo_mat
+	# 2-pass silhouette highlight (Fresnel rim + crisp outer contour) applied to major body
+	# silhouette parts only — slashes enemy overlay draw calls ~7x with cleaner edges.
 	_enemy_overlay_mat.next_pass = _enemy_outline_core_mat
 	_ensure_settings_listener()
 
@@ -261,8 +251,6 @@ static func refresh_enemy_highlight_color() -> void:
 		_enemy_overlay_mat.set_shader_parameter("rim_color", hl_col)
 	if _enemy_outline_core_mat != null:
 		_enemy_outline_core_mat.set_shader_parameter("outline_color", hl_col)
-	if _enemy_outline_halo_mat != null:
-		_enemy_outline_halo_mat.set_shader_parameter("outline_color", hl_col)
 
 static func _mk(col: Color, rough: float, metal: float) -> StandardMaterial3D:
 	var m: StandardMaterial3D = StandardMaterial3D.new()
@@ -300,7 +288,7 @@ func _box_part(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_d
 	parent.add_child(mi)
 	return mi
 
-func _cyl_part(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, segs: int = 10) -> MeshInstance3D:
+func _cyl_part(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, segs: int = 10, no_shadow: bool = false) -> MeshInstance3D:
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	var cm: CylinderMesh = CylinderMesh.new()
 	cm.top_radius = r_top
@@ -312,8 +300,16 @@ func _cyl_part(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector
 	mi.position = pos
 	mi.rotation_degrees = rot_deg
 	mi.material_override = mat
+	if no_shadow:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 	return mi
+
+static func _disable_shadows_recursive(n: Node) -> void:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c: Node in n.get_children():
+		_disable_shadows_recursive(c)
 
 func _build_model() -> void:
 	_accent_mat = _get_team_accent(_team_id, team_color)
@@ -346,10 +342,10 @@ func _build_model() -> void:
 
 	# Pelvis / Tactical Belt & Pouches
 	_box_part(_body_root, Vector3(0.36, 0.14, 0.225), Vector3(0.0, 0.85, 0.0), _pants_mat)
-	_box_part(_body_root, Vector3(0.39, 0.06, 0.25), Vector3(0.0, 0.90, 0.0), _gear_mat)
-	_box_part(_body_root, Vector3(0.075, 0.068, 0.028), Vector3(0.0, 0.90, -0.128), _metal_mat) # Buckle
-	_box_part(_body_root, Vector3(0.08, 0.105, 0.07), Vector3(-0.195, 0.86, 0.015), _gear_mat)
-	_box_part(_body_root, Vector3(0.08, 0.105, 0.07), Vector3(0.195, 0.86, 0.015), _gear_mat)
+	_box_part(_body_root, Vector3(0.39, 0.06, 0.25), Vector3(0.0, 0.90, 0.0), _gear_mat, Vector3.ZERO, true)
+	_box_part(_body_root, Vector3(0.075, 0.068, 0.028), Vector3(0.0, 0.90, -0.128), _metal_mat, Vector3.ZERO, true) # Buckle
+	_box_part(_body_root, Vector3(0.08, 0.105, 0.07), Vector3(-0.195, 0.86, 0.015), _gear_mat, Vector3.ZERO, true)
+	_box_part(_body_root, Vector3(0.08, 0.105, 0.07), Vector3(0.195, 0.86, 0.015), _gear_mat, Vector3.ZERO, true)
 
 	# === TORSO PIVOT (Athletic V-taper Jacket + Plate Carrier + Collar) ===
 	_torso_pivot = Node3D.new()
@@ -362,28 +358,28 @@ func _build_model() -> void:
 
 	# Team-colored armored plate carrier / tactical vest with sleek front bevel panel
 	_box_part(_torso_pivot, Vector3(0.37, 0.29, 0.268), Vector3(0.0, 0.29, 0.0), _accent_mat)
-	_box_part(_torso_pivot, Vector3(0.24, 0.10, 0.022), Vector3(0.0, 0.355, -0.136), _gear_mat) # Upper chest ID plate
+	_box_part(_torso_pivot, Vector3(0.24, 0.10, 0.022), Vector3(0.0, 0.355, -0.136), _gear_mat, Vector3.ZERO, true) # Upper chest ID plate
 	_box_part(_torso_pivot, Vector3(0.09, 0.024, 0.026), Vector3(0.0, 0.355, -0.140), _trim_glow_mat, Vector3.ZERO, true)
-	_box_part(_torso_pivot, Vector3(0.29, 0.105, 0.052), Vector3(0.0, 0.215, -0.140), _gear_mat) # Front mag rig
+	_box_part(_torso_pivot, Vector3(0.29, 0.105, 0.052), Vector3(0.0, 0.215, -0.140), _gear_mat, Vector3.ZERO, true) # Front mag rig
 	for px: float in [-0.09, 0.0, 0.09]:
-		_box_part(_torso_pivot, Vector3(0.064, 0.095, 0.030), Vector3(px, 0.215, -0.162), _pants_mat)
+		_box_part(_torso_pivot, Vector3(0.064, 0.095, 0.030), Vector3(px, 0.215, -0.162), _pants_mat, Vector3.ZERO, true)
 
 	# Sculpted team shoulder pauldrons & refined thin piping strips
-	_box_part(_torso_pivot, Vector3(0.14, 0.105, 0.215), Vector3(-0.242, 0.425, 0.0), _accent_mat, Vector3(0, 0, 14))
-	_box_part(_torso_pivot, Vector3(0.14, 0.105, 0.215), Vector3(0.242, 0.425, 0.0), _accent_mat, Vector3(0, 0, -14))
+	_box_part(_torso_pivot, Vector3(0.14, 0.105, 0.215), Vector3(-0.242, 0.425, 0.0), _accent_mat, Vector3(0, 0, 14), true)
+	_box_part(_torso_pivot, Vector3(0.14, 0.105, 0.215), Vector3(0.242, 0.425, 0.0), _accent_mat, Vector3(0, 0, -14), true)
 	_box_part(_torso_pivot, Vector3(0.036, 0.018, 0.21), Vector3(-0.244, 0.478, 0.0), _trim_glow_mat, Vector3(0, 0, 14), true)
 	_box_part(_torso_pivot, Vector3(0.036, 0.018, 0.21), Vector3(0.244, 0.478, 0.0), _trim_glow_mat, Vector3(0, 0, -14), true)
 	# Vertical chest harness straps
-	_box_part(_torso_pivot, Vector3(0.044, 0.24, 0.278), Vector3(-0.122, 0.375, 0.0), _gear_mat)
-	_box_part(_torso_pivot, Vector3(0.044, 0.24, 0.278), Vector3(0.122, 0.375, 0.0), _gear_mat)
+	_box_part(_torso_pivot, Vector3(0.044, 0.24, 0.278), Vector3(-0.122, 0.375, 0.0), _gear_mat, Vector3.ZERO, true)
+	_box_part(_torso_pivot, Vector3(0.044, 0.24, 0.278), Vector3(0.122, 0.375, 0.0), _gear_mat, Vector3.ZERO, true)
 
 	# Low-profile tactical back pack & team ID bar
 	_box_part(_torso_pivot, Vector3(0.26, 0.30, 0.10), Vector3(0.0, 0.30, 0.155), _gear_mat)
-	_box_part(_torso_pivot, Vector3(0.20, 0.035, 0.11), Vector3(0.0, 0.405, 0.16), _accent_mat)
+	_box_part(_torso_pivot, Vector3(0.20, 0.035, 0.11), Vector3(0.0, 0.405, 0.16), _accent_mat, Vector3.ZERO, true)
 	_box_part(_torso_pivot, Vector3(0.14, 0.018, 0.016), Vector3(0.0, 0.405, 0.212), _trim_glow_mat, Vector3.ZERO, true)
 
 	# High tactical collar / neck gaiter
-	_cyl_part(_torso_pivot, 0.092, 0.122, 0.115, Vector3(0.0, 0.505, 0.0), _gear_mat, Vector3.ZERO, 10)
+	_cyl_part(_torso_pivot, 0.092, 0.122, 0.115, Vector3(0.0, 0.505, 0.0), _gear_mat, Vector3.ZERO, 10, true)
 
 	# === HEAD PIVOT (Head + Balaclava + Helmet + Reflective Visor + Headset) ===
 	_head_pivot = Node3D.new()
@@ -400,10 +396,11 @@ func _build_model() -> void:
 	head_mi.scale = Vector3(0.92, 1.04, 0.98)
 	head_mi.position = Vector3(0.0, 0.12, 0.0)
 	head_mi.material_override = _skin_mat
+	head_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_head_pivot.add_child(head_mi)
 
 	# Lower tactical face mask / jaw cover
-	_box_part(_head_pivot, Vector3(0.205, 0.105, 0.195), Vector3(0.0, 0.065, -0.024), _gear_mat)
+	_box_part(_head_pivot, Vector3(0.205, 0.105, 0.195), Vector3(0.0, 0.065, -0.024), _gear_mat, Vector3.ZERO, true)
 
 	# Sculpted tactical helmet shell in team color
 	var helm: MeshInstance3D = MeshInstance3D.new()
@@ -419,16 +416,16 @@ func _build_model() -> void:
 	_head_pivot.add_child(helm)
 
 	# Helmet brim + forehead NVG mount + subtle thin team crown strip
-	_box_part(_head_pivot, Vector3(0.245, 0.022, 0.070), Vector3(0.0, 0.162, -0.105), _gear_mat, Vector3(-12, 0, 0))
-	_box_part(_head_pivot, Vector3(0.055, 0.036, 0.024), Vector3(0.0, 0.202, -0.138), _metal_mat)
+	_box_part(_head_pivot, Vector3(0.245, 0.022, 0.070), Vector3(0.0, 0.162, -0.105), _gear_mat, Vector3(-12, 0, 0), true)
+	_box_part(_head_pivot, Vector3(0.055, 0.036, 0.024), Vector3(0.0, 0.202, -0.138), _metal_mat, Vector3.ZERO, true)
 	_box_part(_head_pivot, Vector3(0.030, 0.018, 0.14), Vector3(0.0, 0.264, 0.0), _trim_glow_mat, Vector3.ZERO, true)
 
 	# Glossy dark reflective tactical visor
-	_box_part(_head_pivot, Vector3(0.215, 0.060, 0.044), Vector3(0.0, 0.128, -0.105), _visor_mat)
+	_box_part(_head_pivot, Vector3(0.215, 0.060, 0.044), Vector3(0.0, 0.128, -0.105), _visor_mat, Vector3.ZERO, true)
 	# Headset earcups + side rails + boom mic
-	_cyl_part(_head_pivot, 0.044, 0.044, 0.042, Vector3(-0.140, 0.12, 0.01), _gear_mat, Vector3(0, 0, 90), 10)
-	_cyl_part(_head_pivot, 0.044, 0.044, 0.042, Vector3(0.140, 0.12, 0.01), _gear_mat, Vector3(0, 0, 90), 10)
-	_box_part(_head_pivot, Vector3(0.010, 0.010, 0.115), Vector3(-0.11, 0.08, -0.068), _metal_mat, Vector3(-10, -28, 0))
+	_cyl_part(_head_pivot, 0.044, 0.044, 0.042, Vector3(-0.140, 0.12, 0.01), _gear_mat, Vector3(0, 0, 90), 10, true)
+	_cyl_part(_head_pivot, 0.044, 0.044, 0.042, Vector3(0.140, 0.12, 0.01), _gear_mat, Vector3(0, 0, 90), 10, true)
+	_box_part(_head_pivot, Vector3(0.010, 0.010, 0.115), Vector3(-0.11, 0.08, -0.068), _metal_mat, Vector3(-10, -28, 0), true)
 
 	# === ARTICULATED ARMS ===
 	var arm_l: Dictionary = _build_arm(Vector3(-0.265, 0.41, 0.0))
@@ -492,19 +489,19 @@ func _build_leg(hip_pos: Vector3, side: float) -> Dictionary:
 	hip.position = hip_pos
 	_cyl_part(hip, 0.094, 0.076, 0.42, Vector3(0.0, -0.21, 0.0), _pants_mat, Vector3.ZERO, 10)
 	if side > 0.0:
-		_box_part(hip, Vector3(0.050, 0.135, 0.092), Vector3(0.086, -0.20, 0.0), _gear_mat)
-		_box_part(hip, Vector3(0.168, 0.030, 0.168), Vector3(0.0, -0.18, 0.0), _gear_mat)
+		_box_part(hip, Vector3(0.050, 0.135, 0.092), Vector3(0.086, -0.20, 0.0), _gear_mat, Vector3.ZERO, true)
+		_box_part(hip, Vector3(0.168, 0.030, 0.168), Vector3(0.0, -0.18, 0.0), _gear_mat, Vector3.ZERO, true)
 
 	var knee: Node3D = Node3D.new()
 	knee.position = Vector3(0.0, -0.40, 0.0)
 	hip.add_child(knee)
 
-	_box_part(knee, Vector3(0.102, 0.112, 0.060), Vector3(0.0, 0.0, -0.066), _gear_mat)
+	_box_part(knee, Vector3(0.102, 0.112, 0.060), Vector3(0.0, 0.0, -0.066), _gear_mat, Vector3.ZERO, true)
 	_cyl_part(knee, 0.074, 0.061, 0.36, Vector3(0.0, -0.19, 0.0), _pants_mat, Vector3.ZERO, 10)
 	# Heavy tactical boot + sole + slim team ankle tab
 	_box_part(knee, Vector3(0.128, 0.098, 0.235), Vector3(0.0, -0.39, -0.044), _boot_mat)
-	_box_part(knee, Vector3(0.136, 0.030, 0.250), Vector3(0.0, -0.425, -0.044), _gear_mat)
-	_box_part(knee, Vector3(0.130, 0.020, 0.092), Vector3(0.0, -0.34, 0.0), _accent_mat)
+	_box_part(knee, Vector3(0.136, 0.030, 0.250), Vector3(0.0, -0.425, -0.044), _gear_mat, Vector3.ZERO, true)
+	_box_part(knee, Vector3(0.130, 0.020, 0.092), Vector3(0.0, -0.34, 0.0), _accent_mat, Vector3.ZERO, true)
 
 	return {"hip": hip, "knee": knee}
 
@@ -517,16 +514,21 @@ func _build_arm(shoulder_pos: Vector3) -> Dictionary:
 	elbow.position = Vector3(0.0, -0.27, 0.0)
 	shoulder.add_child(elbow)
 
-	_box_part(elbow, Vector3(0.088, 0.068, 0.062), Vector3(0.0, 0.0, 0.044), _gear_mat)
+	_box_part(elbow, Vector3(0.088, 0.068, 0.062), Vector3(0.0, 0.0, 0.044), _gear_mat, Vector3.ZERO, true)
 	_cyl_part(elbow, 0.054, 0.045, 0.26, Vector3(0.0, -0.13, 0.0), _gear_mat, Vector3.ZERO, 10)
-	_box_part(elbow, Vector3(0.066, 0.084, 0.078), Vector3(0.0, -0.28, -0.01), _boot_mat)
+	_box_part(elbow, Vector3(0.066, 0.084, 0.078), Vector3(0.0, -0.28, -0.01), _boot_mat, Vector3.ZERO, true)
 	return {"shoulder": shoulder, "elbow": elbow}
 
 func _collect_highlight_meshes(n: Node) -> void:
 	if n == null or n == _weapon_anchor or n == _muzzle_flash or n == _overhead_marker:
 		return
 	if n is MeshInstance3D:
-		_highlight_meshes.append(n as MeshInstance3D)
+		var mi: MeshInstance3D = n as MeshInstance3D
+		# Only apply silhouette outline overlay to primary shadow-casting body chunks
+		# (torso, pelvis, vest, pack, helmet, thighs, shins, boots, arms) — skips tiny
+		# buckles/straps/pouches/visors to slash overlay draw calls ~7x and keep silhouettes crisp.
+		if mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			_highlight_meshes.append(mi)
 	for c: Node in n.get_children():
 		_collect_highlight_meshes(c)
 
@@ -567,10 +569,15 @@ func _swap_mat(n: Node, old_m: Material, new_m: Material) -> void:
 func set_show_overhead(show_it: bool, col: Color = Color(0.24, 0.88, 0.72, 0.88)) -> void:
 	if _overhead_marker == null:
 		return
-	_overhead_marker.visible = show_it
+	if _overhead_marker.visible != show_it:
+		_overhead_marker.visible = show_it
+	if not show_it:
+		return
 	var mat: StandardMaterial3D = _overhead_marker.material_override as StandardMaterial3D
 	if mat != null:
-		mat.albedo_color = Color(col.r, col.g, col.b, minf(col.a, 0.90))
+		var target_c: Color = Color(col.r, col.g, col.b, minf(col.a, 0.90))
+		if mat.albedo_color != target_c:
+			mat.albedo_color = target_c
 
 func set_weapon(weapon_id: String) -> void:
 	if weapon_id == _current_weapon_id:
@@ -592,6 +599,7 @@ func set_weapon(weapon_id: String) -> void:
 	else:
 		_weapon_mesh = WeaponModelBuilder.build(w, false)
 		_weapon_mesh.scale = Vector3.ONE * 1.12
+		_disable_shadows_recursive(_weapon_mesh)
 		_weapon_anchor.add_child(_weapon_mesh)
 		_weapon_cache[weapon_id] = _weapon_mesh
 	_weapon_mesh.visible = true

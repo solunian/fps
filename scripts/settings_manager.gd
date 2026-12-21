@@ -60,6 +60,8 @@ const ENEMY_HIGHLIGHT_OPTIONS: Array[Dictionary] = [
 
 # Network / Diagnostics
 var show_net_stats: bool = false
+var online_registry_url: String = ""
+var online_prefer_relay: bool = true
 
 # Keybinds (action_name -> encoded binding: int physical_keycode (legacy), "key:<code>", "mouse:<btn>", or "none")
 var keybinds: Dictionary = {}
@@ -327,6 +329,8 @@ func load_settings(path: String = SETTINGS_PATH) -> void:
 	auto_equip_best_weapon = bool(cfg.get_value("gameplay", "auto_equip_best_weapon", auto_equip_best_weapon))
 
 	show_net_stats = bool(cfg.get_value("network", "show_net_stats", show_net_stats))
+	online_registry_url = str(cfg.get_value("network", "online_registry_url", online_registry_url)).strip_edges()
+	online_prefer_relay = bool(cfg.get_value("network", "online_prefer_relay", online_prefer_relay))
 
 	keybinds.clear()
 	if cfg.has_section("keybinds"):
@@ -377,6 +381,8 @@ func save_settings(path: String = SETTINGS_PATH) -> Error:
 	cfg.set_value("gameplay", "auto_equip_best_weapon", auto_equip_best_weapon)
 
 	cfg.set_value("network", "show_net_stats", show_net_stats)
+	cfg.set_value("network", "online_registry_url", online_registry_url.strip_edges())
+	cfg.set_value("network", "online_prefer_relay", online_prefer_relay)
 
 	for action: String in keybinds.keys():
 		cfg.set_value("keybinds", action, keybinds[action])

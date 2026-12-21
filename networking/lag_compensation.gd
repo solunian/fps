@@ -98,12 +98,12 @@ func execute_rewound(
 ) -> Variant:
 	var clamped_rewind: float = clampf(rewind_seconds, 0.0, MAX_REWIND_SECONDS)
 	last_rewind_ms = clamped_rewind * 1000.0
-	var rewind_states: Dictionary = get_rewind_states(current_time - clamped_rewind, current_time)
 	var saved: Dictionary = {}
 
 	# Temporarily move target players' positions & hitboxes and push transforms immediately
 	# to the physics server so Jolt Physics raycasts hit the exact rewound bounds.
-	if clamped_rewind > 0.008 and not rewind_states.is_empty():
+	if clamped_rewind > 0.008:
+		var rewind_states: Dictionary = get_rewind_states(current_time - clamped_rewind, current_time)
 		for pid: int in rewind_states.keys():
 			if pid == shooter_id or not players.has(pid):
 				continue

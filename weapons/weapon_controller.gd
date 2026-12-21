@@ -37,6 +37,11 @@ var current_spread_deg: float = 0.2
 var is_ads: bool = false
 var is_scoped: bool = false
 var zoom_level: int = 0 # 0=hip, 1=primary zoom, 2=secondary zoom (Operator 5x)
+var _last_emit_move: float = -1.0
+var _last_emit_fire: float = -1.0
+var _last_emit_spread: float = -1.0
+var _last_emit_scoped: bool = false
+var _last_emit_zoom: int = -1
 
 func equip(w: WeaponResource, new_mag: int, new_reserve: int, skip_delay: bool = false) -> void:
 	current_weapon = w
@@ -193,8 +198,18 @@ func step(
 
 	movement_spread_deg = compute_movement_error_deg(horiz_speed, grounded, crouched)
 	current_spread_deg = compute_spread_deg(horiz_speed, grounded, crouched)
-	spread_updated.emit(current_spread_deg)
-	spread_details_updated.emit(movement_spread_deg, fire_spread, current_spread_deg, is_scoped, zoom_level)
+	if (absf(current_spread_deg - _last_emit_spread) > 0.005
+		or absf(movement_spread_deg - _last_emit_move) > 0.005
+		or absf(fire_spread - _last_emit_fire) > 0.005
+		or is_scoped != _last_emit_scoped
+		or zoom_level != _last_emit_zoom):
+		_last_emit_spread = current_spread_deg
+		_last_emit_move = movement_spread_deg
+		_last_emit_fire = fire_spread
+		_last_emit_scoped = is_scoped
+		_last_emit_zoom = zoom_level
+		spread_updated.emit(current_spread_deg)
+		spread_details_updated.emit(movement_spread_deg, fire_spread, current_spread_deg, is_scoped, zoom_level)
 
 	# Process queued burst shots (Bulldog / Stinger ADS burst)
 	if burst_remaining > 0 and equip_timer <= 0.0 and reload_timer <= 0.0:

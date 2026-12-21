@@ -5,6 +5,7 @@ var _roster_count_lbl: Label
 var _chat_log: RichTextLabel
 var _chat_input: LineEdit
 var _addr_lbl: Label
+var _online_status_lbl: Label
 var _mode_opt: OptionButton
 var _map_opt: OptionButton
 var _maxp_opt: OptionButton
@@ -23,11 +24,18 @@ func _ready() -> void:
 	NetworkManager.players_updated.connect(_refresh_players)
 	NetworkManager.chat_message_received.connect(_on_chat)
 	NetworkManager.match_config_updated.connect(_sync_controls_from_state)
+	NetworkManager.online_room_ready.connect(func(_code: String, _room: Dictionary) -> void:
+		_refresh_address_display()
+	)
+	NetworkManager.online_status_changed.connect(func(_status: String) -> void:
+		_refresh_address_display()
+	)
 	NetworkManager.server_closed.connect(func(_r: String) -> void:
 		GameState.go_to_scene("res://scenes/main.tscn")
 	)
 	_refresh_players()
 	_sync_controls_from_state()
+	_refresh_address_display()
 
 func _team_button(text: String, tint: Color, min_h: int = 34) -> Button:
 	var b: Button = Button.new()
@@ -115,9 +123,11 @@ void fragment() {
 	title_hb.add_child(title)
 	hdr.add_child(title_hb)
 
+	var addr_vb: VBoxContainer = VBoxContainer.new()
+	addr_vb.add_theme_constant_override("separation", 1)
+	addr_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var addr_hb: HBoxContainer = HBoxContainer.new()
 	addr_hb.add_theme_constant_override("separation", 8)
-	addr_hb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var dot: ColorRect = ColorRect.new()
 	dot.custom_minimum_size = Vector2(5, 5)
 	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -125,18 +135,22 @@ void fragment() {
 	addr_hb.add_child(dot)
 	_addr_lbl = UITheme.make_label(LobbyManager.get_host_address_display(), 12, UITheme.TEXT_MAIN, HORIZONTAL_ALIGNMENT_LEFT, UITheme.FontRole.UI_SEMI, 1)
 	addr_hb.add_child(_addr_lbl)
-	hdr.add_child(addr_hb)
+	addr_vb.add_child(addr_hb)
+	_online_status_lbl = UITheme.make_label(NetworkManager.online_status, 9, UITheme.TEXT_DIM, HORIZONTAL_ALIGNMENT_RIGHT, UITheme.FontRole.UI_BOLD, 1)
+	_online_status_lbl.visible = not NetworkManager.online_status.is_empty()
+	addr_vb.add_child(_online_status_lbl)
+	hdr.add_child(addr_vb)
 
-	_copy_btn = UITheme.make_button("COPY IP", false, 32)
-	_copy_btn.custom_minimum_size = Vector2(88, 32)
+	_copy_btn = UITheme.make_button(_copy_button_label(), false, 32)
+	_copy_btn.custom_minimum_size = Vector2(96, 32)
 	_copy_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_copy_btn.pressed.connect(func() -> void:
-		DisplayServer.clipboard_set(LobbyManager.get_host_address_display())
+		DisplayServer.clipboard_set(LobbyManager.get_copy_value())
 		_copy_btn.text = "COPIED"
 		_copy_btn.add_theme_color_override("font_color", UITheme.ACCENT_TEAL)
 		get_tree().create_timer(1.4).timeout.connect(func() -> void:
 			if is_instance_valid(_copy_btn):
-				_copy_btn.text = "COPY IP"
+				_copy_btn.text = _copy_button_label()
 				_copy_btn.add_theme_color_override("font_color", UITheme.TEXT_MAIN)
 		)
 	)
@@ -369,6 +383,18 @@ func _refresh_map_options() -> void:
 		_map_opt.select(selected_idx)
 		GameState.map_name = MapRegistry.sanitize_map_for_mode(GameState.map_name, GameState.game_mode)
 
+func _copy_button_label() -> String:
+	return "COPY CODE" if not NetworkManager.online_room_code.is_empty() else "COPY IP"
+
+func _refresh_address_display() -> void:
+	if _addr_lbl != null:
+		_addr_lbl.text = LobbyManager.get_host_address_display()
+	if _copy_btn != null and _copy_btn.text != "COPIED":
+		_copy_btn.text = _copy_button_label()
+	if _online_status_lbl != null:
+		_online_status_lbl.text = NetworkManager.online_status
+		_online_status_lbl.visible = not NetworkManager.online_status.is_empty()
+
 func _sync_controls_from_state() -> void:
 	for i: int in range(_mode_opt.item_count):
 		if _mode_opt.get_item_id(i) == GameState.game_mode:
@@ -381,7 +407,7 @@ func _sync_controls_from_state() -> void:
 	_diff_opt.select(GameState.bot_difficulty)
 	_short_cb.button_pressed = GameState.short_match
 	_ot_cb.button_pressed = GameState.overtime_enabled
-	_addr_lbl.text = LobbyManager.get_host_address_display()
+	_refresh_address_display()
 	_refresh_players()
 
 func _refresh_players() -> void:

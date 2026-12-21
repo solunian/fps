@@ -21,6 +21,11 @@ var _done: bool = false
 var _orb: MeshInstance3D = null
 var _halo: MeshInstance3D = null
 var _trail_timer: float = 0.0
+var _trail_dots: Array[MeshInstance3D] = []
+var _trail_ages: Array[float] = []
+var _trail_mats: Array[ShaderMaterial] = []
+var _trail_cursor: int = 0
+const MAX_TRAIL_DOTS: int = 8
 
 static var _orb_mesh: SphereMesh = null
 static var _quad_mesh: QuadMesh = null
@@ -193,37 +198,62 @@ func _physics_process(delta: float) -> void:
 
 	# Lightweight fiery ember streak particles while curving
 	if DisplayServer.get_name() != "headless":
+		_step_trail_dots(delta)
 		_trail_timer -= delta
 		if _trail_timer <= 0.0:
-			_trail_timer = 0.022
+			_trail_timer = 0.024
 			_spawn_trail_dot(global_position)
 
 	if _elapsed >= _total_time:
 		_trigger()
 
-func _spawn_trail_dot(pos: Vector3) -> void:
-	var p: Node = get_parent()
-	if p == null:
+func _init_trail_pool() -> void:
+	if not _trail_dots.is_empty():
 		return
 	_ensure_shared()
-	var dot: MeshInstance3D = MeshInstance3D.new()
-	dot.mesh = _quad_mesh
-	dot.scale = Vector3.ONE * 0.42
-	dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat: ShaderMaterial = ShaderMaterial.new()
-	mat.shader = _halo_shader
-	mat.set_shader_parameter("core_color", Color(1.0, 0.90, 0.56, 1.0))
-	mat.set_shader_parameter("outer_color", Color(1.0, 0.44, 0.08, 0.80))
-	mat.set_shader_parameter("alpha_val", 0.82)
-	dot.material_override = mat
-	p.add_child(dot)
+	for _i: int in range(MAX_TRAIL_DOTS):
+		var dot: MeshInstance3D = MeshInstance3D.new()
+		dot.mesh = _quad_mesh
+		dot.top_level = true
+		dot.visible = false
+		dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat: ShaderMaterial = ShaderMaterial.new()
+		mat.shader = _halo_shader
+		mat.set_shader_parameter("core_color", Color(1.0, 0.90, 0.56, 1.0))
+		mat.set_shader_parameter("outer_color", Color(1.0, 0.44, 0.08, 0.80))
+		mat.set_shader_parameter("alpha_val", 0.0)
+		dot.material_override = mat
+		add_child(dot)
+		_trail_dots.append(dot)
+		_trail_mats.append(mat)
+		_trail_ages.append(1.0)
+
+func _step_trail_dots(delta: float) -> void:
+	for i: int in range(_trail_dots.size()):
+		var age: float = _trail_ages[i]
+		if age >= 0.24:
+			continue
+		age += delta
+		_trail_ages[i] = age
+		var dot: MeshInstance3D = _trail_dots[i]
+		if age >= 0.24:
+			dot.visible = false
+		else:
+			var t: float = age / 0.24
+			var inv: float = 1.0 - t
+			dot.scale = Vector3.ONE * lerpf(0.06, 0.42, inv * inv)
+			_trail_mats[i].set_shader_parameter("alpha_val", 0.82 * inv)
+
+func _spawn_trail_dot(pos: Vector3) -> void:
+	_init_trail_pool()
+	var idx: int = _trail_cursor
+	_trail_cursor = (_trail_cursor + 1) % MAX_TRAIL_DOTS
+	var dot: MeshInstance3D = _trail_dots[idx]
+	dot.visible = true
 	dot.global_position = pos
-	var tw: Tween = dot.create_tween()
-	tw.tween_property(dot, "scale", Vector3.ONE * 0.06, 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_method(func(v: float) -> void:
-		mat.set_shader_parameter("alpha_val", v)
-	, 0.82, 0.0, 0.24)
-	tw.tween_callback(dot.queue_free)
+	dot.scale = Vector3.ONE * 0.42
+	_trail_ages[idx] = 0.0
+	_trail_mats[idx].set_shader_parameter("alpha_val", 0.82)
 
 func _trigger() -> void:
 	if _done:

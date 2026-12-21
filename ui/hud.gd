@@ -963,9 +963,6 @@ func _make_flat_keycap_style(is_eq: bool, has_any: bool) -> StyleBoxFlat:
 	return _flat_box(bg, bd, 1, 5, 1, 0)
 
 func _process(delta: float) -> void:
-	# Periodically sync minimap size/visibility safely in case changed externally
-	_sync_layout_from_settings(false)
-
 	# Update minimal FPS + Ping micro-counter
 	if _fps_ping_lbl != null and _fps_ping_lbl.visible:
 		_fps_accum += delta

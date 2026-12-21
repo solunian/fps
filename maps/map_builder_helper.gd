@@ -189,7 +189,7 @@ static func add_wall_cap(parent: Node3D, node_name: String, pos: Vector3, size: 
 	mi.position = pos
 	mi.mesh = get_scaled_box_mesh(size, 3.0)
 	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 
 # Visual-only architectural trim (no collision, lightweight scaled box mesh).

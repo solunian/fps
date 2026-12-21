@@ -17,8 +17,10 @@ var _shader_mat: ShaderMaterial = null
 var _flame_mat: ShaderMaterial = null
 var _ember_mat: ShaderMaterial = null
 var _flames: Array[MeshInstance3D] = []
+var _flame_base_scales: PackedFloat32Array = PackedFloat32Array()
 var _embers: Array[MeshInstance3D] = []
 var _ember_seeds: Array[Vector4] = []
+var _last_fade_val: float = 1.0
 var _players_ref: Dictionary = {}
 var _targets_ref: Array = []
 
@@ -255,26 +257,26 @@ func setup(pos: Vector3, zone_radius: float = 4.2, zone_duration: float = 5.0, p
 		_flame_mat = ShaderMaterial.new()
 		_flame_mat.shader = _flame_shader
 		_flame_mat.set_shader_parameter("fade", 1.0)
-		var flame_count: int = 11
+		var flame_count: int = 8
 		for i: int in range(flame_count):
 			var fl: MeshInstance3D = MeshInstance3D.new()
 			fl.mesh = _flame_quad
 			var ang: float = float(i) * TAU / float(flame_count) + sin(float(i) * 1.7) * 0.22
 			var dist: float = radius * (0.24 + 0.56 * fmod(float(i) * 0.41 + 0.17, 1.0))
-			var base_s: float = 0.78 + 0.38 * fmod(float(i) * 0.53, 1.0)
+			var base_s: float = 0.82 + 0.36 * fmod(float(i) * 0.53, 1.0)
 			fl.position = Vector3(cos(ang) * dist, 0.44 * base_s, sin(ang) * dist)
 			fl.scale = Vector3(base_s, base_s, 1.0)
 			fl.material_override = _flame_mat
 			fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			fl.set_meta("base_s", base_s)
 			add_child(fl)
 			_flames.append(fl)
+			_flame_base_scales.append(base_s)
 
 		# Sparse gentle rising ember wisps
 		_ember_mat = ShaderMaterial.new()
 		_ember_mat.shader = _ember_shader
 		_ember_mat.set_shader_parameter("fade", 1.0)
-		var ember_count: int = 12
+		var ember_count: int = 8
 		for i: int in range(ember_count):
 			var em: MeshInstance3D = MeshInstance3D.new()
 			em.mesh = _ember_quad
@@ -295,17 +297,19 @@ func _physics_process(delta: float) -> void:
 	var fade_val: float = 1.0
 	if _timer > duration - 1.0:
 		fade_val = clampf((duration - _timer) / 1.0, 0.0, 1.0)
-	if _shader_mat != null:
-		_shader_mat.set_shader_parameter("fade", fade_val)
-	if _flame_mat != null:
-		_flame_mat.set_shader_parameter("fade", fade_val)
-	if _ember_mat != null:
-		_ember_mat.set_shader_parameter("fade", fade_val)
+	if absf(fade_val - _last_fade_val) > 0.002:
+		_last_fade_val = fade_val
+		if _shader_mat != null:
+			_shader_mat.set_shader_parameter("fade", fade_val)
+		if _flame_mat != null:
+			_flame_mat.set_shader_parameter("fade", fade_val)
+		if _ember_mat != null:
+			_ember_mat.set_shader_parameter("fade", fade_val)
 
 	for i: int in range(_flames.size()):
 		var fl: MeshInstance3D = _flames[i]
 		if is_instance_valid(fl):
-			var bs: float = float(fl.get_meta("base_s", 1.0))
+			var bs: float = _flame_base_scales[i]
 			var flicker: float = 0.80 + 0.28 * sin(_timer * 9.5 + float(i) * 2.1) + 0.12 * cos(_timer * 14.3 + float(i) * 1.3)
 			var sy: float = bs * flicker * maxf(0.12, fade_val)
 			fl.scale = Vector3(bs * (0.92 + 0.10 * sin(_timer * 7.0 + float(i))), maxf(0.05, sy), 1.0)

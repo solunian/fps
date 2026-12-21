@@ -83,6 +83,7 @@ var _round_end_win_banner: String = ""
 var _round_end_banner_color: Color = Color.WHITE
 
 var _entities_root: Node3D
+var _players_cache: Array[PlayerController] = []
 var _fx_root: Node3D
 var _minimap_los_timer: float = 0.0
 var _cached_revealed_enemies: Array[Vector3] = []
@@ -94,10 +95,14 @@ var _blast_pos: Vector3 = Vector3.ZERO
 var _blast_elapsed: float = 0.0
 var _blast_killed_ids: Dictionary = {}
 var _muted_by_focus: bool = false
+var _ping_mat: StandardMaterial3D = null
+var _ping_beam_mesh: CylinderMesh = null
+var _ping_head_mesh: BoxMesh = null
 
 func _ready() -> void:
 	_entities_root = Node3D.new()
 	_entities_root.name = "Entities"
+	_entities_root.set_meta("_players_cache", _players_cache)
 	add_child(_entities_root)
 
 	_fx_root = Node3D.new()
@@ -449,6 +454,7 @@ func _spawn_player_entity(pid: int, p_name: String, team: int, is_b: bool) -> Pl
 			hud.crosshair.set_error_state(me, fe, te, sc, zl)
 		)
 	players[pid] = p
+	_players_cache.append(p)
 	stats[pid] = {"k": 0, "d": 0, "a": 0}
 	economy_mgr.ensure_player(pid)
 	if is_b and NetworkManager.is_server():
@@ -467,6 +473,7 @@ func _on_peer_left(pid: int) -> void:
 				obj_mgr.drop_from_player(pid, p.global_position)
 		if is_instance_valid(p):
 			p.queue_free()
+		_players_cache.erase(p)
 		players.erase(pid)
 		bots.erase(pid)
 	_pending_server_inputs.erase(pid)
@@ -830,47 +837,47 @@ func _on_rematch_pressed() -> void:
 
 func _process(delta: float) -> void:
 	_local_mono_time += delta
-	if NetworkManager.is_server() or not _has_snapshot_clock:
-		return
+	if not NetworkManager.is_server() and _has_snapshot_clock:
+		# Adaptive jitter buffer delay: tight (~44ms) on wired LAN, wider automatically on spiky Wi-Fi.
+		var expected_snap_dt: float = float(SNAPSHOT_TICK_STRIDE) / 60.0
+		var enet_jit_s: float = NetworkManager.diagnostics.jitter_ms * 0.001
+		var jit_s: float = maxf(enet_jit_s, _snap_arrival_jitter_s)
+		var loss_pct: float = NetworkManager.diagnostics.packet_loss_pct
+		var loss_pad: float = 0.0
+		if loss_pct > 6.0:
+			loss_pad = 0.045
+		elif loss_pct > 2.0:
+			loss_pad = 0.022
+		var target_delay: float = clampf(
+			expected_snap_dt * 2.5 + jit_s * 2.5 + loss_pad,
+			SnapshotInterpolator.MIN_INTERP_DELAY,
+			SnapshotInterpolator.MAX_INTERP_DELAY
+		)
 
-	# Adaptive jitter buffer delay: tight (~44ms) on wired LAN, wider automatically on spiky Wi-Fi.
-	var expected_snap_dt: float = float(SNAPSHOT_TICK_STRIDE) / 60.0
-	var enet_jit_s: float = NetworkManager.diagnostics.jitter_ms * 0.001
-	var jit_s: float = maxf(enet_jit_s, _snap_arrival_jitter_s)
-	var loss_pct: float = NetworkManager.diagnostics.packet_loss_pct
-	var loss_pad: float = 0.0
-	if loss_pct > 6.0:
-		loss_pad = 0.045
-	elif loss_pct > 2.0:
-		loss_pad = 0.022
-	var target_delay: float = clampf(
-		expected_snap_dt * 2.5 + jit_s * 2.5 + loss_pad,
-		SnapshotInterpolator.MIN_INTERP_DELAY,
-		SnapshotInterpolator.MAX_INTERP_DELAY
-	)
+		# Smooth PLL clock slew (+/-4% max) so Wi-Fi jitter spikes never shake remote players.
+		var desired_srv_time: float = _local_mono_time + _target_srv_offset
+		var clock_err: float = desired_srv_time - _render_server_time
+		if absf(clock_err) > 0.25:
+			_render_server_time = desired_srv_time
+		else:
+			var time_scale: float = clampf(1.0 + clock_err * 0.5, 0.96, 1.04)
+			_render_server_time += delta * time_scale
 
-	# Smooth PLL clock slew (+/-4% max) so Wi-Fi jitter spikes never shake remote players.
-	var desired_srv_time: float = _local_mono_time + _target_srv_offset
-	var clock_err: float = desired_srv_time - _render_server_time
-	if absf(clock_err) > 0.25:
-		_render_server_time = desired_srv_time
-	else:
-		var time_scale: float = clampf(1.0 + clock_err * 0.5, 0.96, 1.04)
-		_render_server_time += delta * time_scale
+		var local_pid: int = NetworkManager.get_local_peer_id()
+		var reported_delay_ms: float = target_delay * 1000.0
+		for pid_v: Variant in players.keys():
+			var pid: int = int(pid_v)
+			if pid == local_pid:
+				continue
+			var rp: PlayerController = players[pid] as PlayerController
+			if rp != null and rp.health_comp.is_alive:
+				rp.interpolator.set_target_interp_delay(target_delay)
+				rp.interpolator.update_delay(delta)
+				reported_delay_ms = rp.interpolator.interp_delay * 1000.0
+				rp.apply_remote_sample(rp.interpolator.sample(_render_server_time))
+		NetworkManager.diagnostics.interp_delay_ms = reported_delay_ms
 
-	var local_pid: int = NetworkManager.get_local_peer_id()
-	var reported_delay_ms: float = target_delay * 1000.0
-	for pid_v: Variant in players.keys():
-		var pid: int = int(pid_v)
-		if pid == local_pid:
-			continue
-		var rp: PlayerController = players[pid] as PlayerController
-		if rp != null and rp.health_comp.is_alive:
-			rp.interpolator.set_target_interp_delay(target_delay)
-			rp.interpolator.update_delay(delta)
-			reported_delay_ms = rp.interpolator.interp_delay * 1000.0
-			rp.apply_remote_sample(rp.interpolator.sample(_render_server_time))
-	NetworkManager.diagnostics.interp_delay_ms = reported_delay_ms
+	_update_hud_frame(delta)
 
 func _physics_process(delta: float) -> void:
 	var is_srv: bool = NetworkManager.is_server()
@@ -1043,8 +1050,6 @@ func _physics_process(delta: float) -> void:
 						_rpc_ready_peers(&"_rpc_sync_health", [ph.peer_id, ph.health_comp.health, ph.health_comp.armor, ph.health_comp.armor_type, ph.health_comp.is_alive])
 			if (_phys_tick % SNAPSHOT_TICK_STRIDE) == 0:
 				_broadcast_snapshot()
-
-	_update_hud_frame()
 
 func _can_fire_now() -> bool:
 	if mode.has_rounds():
@@ -1295,12 +1300,15 @@ func _on_player_fired(shooter: PlayerController, w: WeaponResource, origin: Vect
 			var smoke_dur: float = 2.4 if is_op else 1.8
 			var space_tr: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 			var tr_excl: Array[RID] = _collect_shot_excludes(shooter)
+			var rq: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.new()
+			rq.collision_mask = GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER | GameEnums.LAYER_HITBOX
+			rq.collide_with_areas = true
+			rq.collide_with_bodies = true
+			rq.exclude = tr_excl
 			for d: Vector3 in dirs:
 				var end_p: Vector3 = origin + d * minf(w.max_range, 60.0)
-				var rq: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_p, GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER | GameEnums.LAYER_HITBOX)
-				rq.collide_with_areas = true
-				rq.collide_with_bodies = true
-				rq.exclude = tr_excl
+				rq.from = origin
+				rq.to = end_p
 				var rhit: Dictionary = space_tr.intersect_ray(rq)
 				if not rhit.is_empty():
 					end_p = rhit["position"] as Vector3
@@ -1358,14 +1366,18 @@ func _get_local_render_view_time() -> float:
 
 func _server_resolve_shot(shooter: PlayerController, w: WeaponResource, origin: Vector3, dirs: PackedVector3Array, rewind_sec: float, is_alt: bool = false) -> void:
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var shot_excludes: Array[RID] = _collect_shot_excludes(shooter)
 	lag_comp.execute_rewound(shooter.peer_id, rewind_sec, _server_time, players, func() -> bool:
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.new()
+		q.collision_mask = GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER | GameEnums.LAYER_HITBOX
+		q.collide_with_areas = true
+		q.collide_with_bodies = true
+		q.exclude = shot_excludes
 		for d: Vector3 in dirs:
 			var nd: Vector3 = d.normalized()
 			var end_p: Vector3 = origin + nd * w.max_range
-			var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_p, GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER | GameEnums.LAYER_HITBOX)
-			q.collide_with_areas = true
-			q.collide_with_bodies = true
-			q.exclude = _collect_shot_excludes(shooter)
+			q.from = origin
+			q.to = end_p
 
 			var hit: Dictionary = space.intersect_ray(q)
 			if hit.is_empty():
@@ -1955,15 +1967,16 @@ func _on_utility_detonated(kind: int, pos: Vector3, thrower_id: int) -> void:
 func _on_player_interact_pulse(p: PlayerController, holding: bool) -> void:
 	if not NetworkManager.is_server():
 		return
-	# Clear dropper auto-pickup block once they move away from the weapon they dropped
-	for did_v: Variant in dropped_weapons.keys():
-		var dw_check: DroppedWeapon = dropped_weapons[did_v] as DroppedWeapon
-		if dw_check != null and is_instance_valid(dw_check):
-			dw_check.update_dropper_distance(p.peer_id, p.global_position.distance_to(dw_check.global_position))
+	if not dropped_weapons.is_empty():
+		# Clear dropper auto-pickup block once they move away from the weapon they dropped
+		for did_v: Variant in dropped_weapons.keys():
+			var dw_check: DroppedWeapon = dropped_weapons[did_v] as DroppedWeapon
+			if dw_check != null and is_instance_valid(dw_check):
+				dw_check.update_dropper_distance(p.peer_id, p.global_position.distance_to(dw_check.global_position))
 
 	# 1. Pick up dropped weapons (manual on interact press, or auto-pickup into an empty slot)
 	var is_busy_obj: bool = _is_player_locked_for_objective(p.peer_id)
-	if not is_busy_obj and p.health_comp.is_alive:
+	if not dropped_weapons.is_empty() and not is_busy_obj and p.health_comp.is_alive:
 		if holding:
 			for did_v: Variant in dropped_weapons.keys():
 				var dw: DroppedWeapon = dropped_weapons[did_v] as DroppedWeapon
@@ -2477,9 +2490,10 @@ func _cycle_spectator(dir: int) -> void:
 
 # === HUD UPDATE ===
 
-func _update_hud_frame() -> void:
+func _update_hud_frame(dt: float = -1.0) -> void:
 	if hud == null:
 		return
+	var frame_dt: float = dt if dt >= 0.0 else get_physics_process_delta_time()
 	var lp: PlayerController = _get_local_player()
 	if lp == null:
 		return
@@ -2506,7 +2520,7 @@ func _update_hud_frame() -> void:
 	if not lp.health_comp.is_alive:
 		if _death_cam_active:
 			_set_spectated_target(null)
-			_update_death_cam(get_physics_process_delta_time(), lp)
+			_update_death_cam(frame_dt, lp)
 			if mode.has_rounds():
 				hud.set_spectator(true, "ELIMINATED   [A/D to spectate]")
 			else:
@@ -2641,11 +2655,12 @@ func _update_hud_frame() -> void:
 
 	# Minimap data — throttle enemy LOS raycasts to ~12 Hz instead of 60 Hz for high FPS!
 	var mates: Array[Dictionary] = []
-	_minimap_los_timer -= get_physics_process_delta_time()
+	_minimap_los_timer -= frame_dt
 	var refresh_los: bool = _minimap_los_timer <= 0.0
 	if refresh_los:
 		_minimap_los_timer = 0.08
 		_cached_revealed_enemies.clear()
+	var los_space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state if refresh_los else null
 	for pid_v: Variant in players.keys():
 		var p: PlayerController = players[pid_v] as PlayerController
 		if p == lp:
@@ -2659,17 +2674,16 @@ func _update_hud_frame() -> void:
 			if p.visual != null:
 				p.visual.set_enemy_highlight(true)
 				p.visual.set_show_overhead(false)
-			if refresh_los and p.health_comp.is_alive and lp.health_comp.is_alive and lp.global_position.distance_squared_to(p.global_position) < 784.0:
-				var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+			if refresh_los and los_space != null and p.health_comp.is_alive and lp.health_comp.is_alive and lp.global_position.distance_squared_to(p.global_position) < 784.0:
 				var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(lp.get_eye_position(), p.get_eye_position(), GameEnums.LAYER_WORLD | GameEnums.LAYER_SMOKE)
 				q.collide_with_areas = true
 				q.collide_with_bodies = true
-				if space.intersect_ray(q).is_empty():
+				if los_space.intersect_ray(q).is_empty():
 					_cached_revealed_enemies.append(p.global_position)
 
 	# Update tactical pings TTL and collect visible team pings
 	var ping_positions: Array[Vector3] = []
-	var dt_ping: float = get_physics_process_delta_time()
+	var dt_ping: float = frame_dt
 	for ping_pid_v: Variant in _active_pings.keys():
 		var pg_entry: Dictionary = _active_pings[ping_pid_v] as Dictionary
 		var ttl: float = float(pg_entry["ttl"]) - dt_ping
@@ -2690,7 +2704,7 @@ func _update_hud_frame() -> void:
 
 	# Scoreboard — rebuild at 4 Hz while held open instead of destroying/creating nodes 60 times/sec!
 	if _scoreboard_open:
-		_scoreboard_refresh_timer -= get_physics_process_delta_time()
+		_scoreboard_refresh_timer -= frame_dt
 		if not _last_scoreboard_open or _scoreboard_refresh_timer <= 0.0:
 			_scoreboard_refresh_timer = 0.25
 			_last_scoreboard_open = true
@@ -3078,29 +3092,30 @@ func _spawn_or_replace_ping(pid: int, p_team: int, pos: Vector3) -> void:
 		marker = Node3D.new()
 		marker.name = "Ping_%d" % pid
 		marker.position = pos
-		var mat: StandardMaterial3D = StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = Color(0.25, 0.96, 1.0, 0.85)
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		if _ping_mat == null:
+			_ping_mat = StandardMaterial3D.new()
+			_ping_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_ping_mat.albedo_color = Color(0.25, 0.96, 1.0, 0.85)
+			_ping_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_ping_beam_mesh = CylinderMesh.new()
+			_ping_beam_mesh.top_radius = 0.018
+			_ping_beam_mesh.bottom_radius = 0.032
+			_ping_beam_mesh.height = 3.2
+			_ping_beam_mesh.radial_segments = 10
+			_ping_head_mesh = BoxMesh.new()
+			_ping_head_mesh.size = Vector3(0.28, 0.28, 0.28)
 		var beam: MeshInstance3D = MeshInstance3D.new()
-		var cyl: CylinderMesh = CylinderMesh.new()
-		cyl.top_radius = 0.018
-		cyl.bottom_radius = 0.032
-		cyl.height = 3.2
-		cyl.radial_segments = 10
-		beam.mesh = cyl
+		beam.mesh = _ping_beam_mesh
 		beam.position = Vector3(0.0, 1.6, 0.0)
 		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		beam.material_override = mat
+		beam.material_override = _ping_mat
 		marker.add_child(beam)
 		var head: MeshInstance3D = MeshInstance3D.new()
-		var oct: BoxMesh = BoxMesh.new()
-		oct.size = Vector3(0.28, 0.28, 0.28)
-		head.mesh = oct
+		head.mesh = _ping_head_mesh
 		head.position = Vector3(0.0, 3.45, 0.0)
 		head.rotation_degrees = Vector3(45.0, 45.0, 0.0)
 		head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		head.material_override = mat
+		head.material_override = _ping_mat
 		marker.add_child(head)
 		_entities_root.add_child(marker)
 	_active_pings[pid] = {

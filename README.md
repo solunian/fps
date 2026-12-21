@@ -47,6 +47,18 @@ A complete, original 3D multiplayer tactical FPS built with **Godot 4.7.2 Standa
    /Applications/Godot.app/Contents/MacOS/Godot --path /Users/daniel/code/fps
    ```
 
+## Online Multiplayer (Free-Tier Cloud)
+
+This project supports internet play using **free tiers** with no credit card required:
+
+1. **Lobby Directory, Join Codes & Cloud Relay (`cloud/lobby-worker/`)** — **Cloudflare Workers Free Tier** (SQLite Durable Objects + WebSocket Hibernation API; 100k req/day, 5 GB SQLite, outgoing WS messages free).
+   - Deploy: `cd cloud/lobby-worker && npm install && npx wrangler login && npm run deploy`
+   - Paste the deployed `https://...workers.dev` URL into **Main Menu → Online → Registry** (or **Settings → Online Registry URL**).
+   - Supports **6-character join codes**, a **public server browser**, and **zero-port-forward Cloud Relay** rooms (works behind CGNAT and in Web/WASM builds).
+2. **Direct ENet + UPnP (Zero Relay Quota)** — Choose **Direct ENet + UPnP** in **Host Online** for lowest-latency peer-hosted matches while still appearing in the server browser with a join code.
+3. **Dedicated Headless Server (`cloud/dedicated/`)** — Ready-to-run `Dockerfile` & `docker-compose.yml` for **Oracle Cloud Always Free** (ARM64 Ampere A1 / x86_64) with automatic directory registration (`--online`).
+4. **Web Export Hosting** — `builds/web/_headers` configures COOP/COEP headers for **Cloudflare Pages** (free static hosting).
+
 ## Hosting & Joining a LAN Match
 
 1. **Host**: Launch FPS → **Host LAN Match** → share the displayed `HOST: <IP>:27015` address with friends on the same network. Choose mode, map, lobby size, and bot options, then click **Start Match**.

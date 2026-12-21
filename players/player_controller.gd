@@ -1096,11 +1096,12 @@ func resolve_player_overlap() -> void:
 	var saved_mask: int = collision_mask
 	var world_mask: int = GameEnums.LAYER_WORLD | GameEnums.LAYER_BARRIER
 
-	for child: Node in parent_node.get_children():
+	var candidates: Array = parent_node.get_meta("_players_cache") if parent_node.has_meta("_players_cache") else parent_node.get_children()
+	for child: Variant in candidates:
 		if child == self or not (child is PlayerController):
 			continue
 		var other: PlayerController = child as PlayerController
-		if not other.health_comp.is_alive or other.collision_shape == null or other.collision_shape.disabled:
+		if not is_instance_valid(other) or not other.health_comp.is_alive or other.collision_shape == null or other.collision_shape.disabled:
 			continue
 		var other_bot: float = other.global_position.y
 		var other_h: float = other.crouching_height if other.is_crouched else other.standing_height

@@ -12,6 +12,11 @@ var _bounced: bool = false
 var _done: bool = false
 var _visual_root: Node3D = null
 var _trail_timer: float = 0.0
+var _trail_wisps: Array[MeshInstance3D] = []
+var _trail_mats: Array[ShaderMaterial] = []
+var _trail_ages: Array[float] = []
+var _trail_cursor: int = 0
+const MAX_TRAIL_WISPS: int = 8
 
 static var _can_mesh: CylinderMesh = null
 static var _collar_mesh: CylinderMesh = null
@@ -216,38 +221,65 @@ func _physics_process(delta: float) -> void:
 	if _visual_root != null:
 		_visual_root.rotation.x += delta * 9.5
 		_visual_root.rotation.z += delta * 4.2
-	if DisplayServer.get_name() != "headless" and velocity.length_squared() > 2.0:
-		_trail_timer -= delta
-		if _trail_timer <= 0.0:
-			_trail_timer = 0.028 if kind == GameEnums.UtilityType.MOLLY else 0.036
-			_spawn_trail_wisp()
+	if DisplayServer.get_name() != "headless":
+		_step_trail_wisps(delta)
+		if velocity.length_squared() > 2.0:
+			_trail_timer -= delta
+			if _trail_timer <= 0.0:
+				_trail_timer = 0.032 if kind == GameEnums.UtilityType.MOLLY else 0.040
+				_spawn_trail_wisp()
 	fuse_timer -= delta
 	if fuse_timer <= 0.0:
 		_trigger()
 
-func _spawn_trail_wisp() -> void:
-	var p: Node = get_parent()
-	if p == null:
+func _init_trail_pool() -> void:
+	if not _trail_wisps.is_empty():
 		return
 	_ensure_shared()
-	var wisp: MeshInstance3D = MeshInstance3D.new()
-	wisp.mesh = _trail_quad
-	wisp.scale = Vector3.ONE * (1.25 if kind == GameEnums.UtilityType.MOLLY else 0.92)
-	wisp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat: ShaderMaterial = ShaderMaterial.new()
-	mat.shader = _trail_shader
 	var base_c: Color = _trail_color_by_kind.get(kind, Color(0.88, 0.78, 0.66, 0.45)) as Color
-	mat.set_shader_parameter("tint", base_c)
-	mat.set_shader_parameter("alpha_val", 0.85)
-	wisp.material_override = mat
-	p.add_child(wisp)
+	for _i: int in range(MAX_TRAIL_WISPS):
+		var wisp: MeshInstance3D = MeshInstance3D.new()
+		wisp.mesh = _trail_quad
+		wisp.top_level = true
+		wisp.visible = false
+		wisp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat: ShaderMaterial = ShaderMaterial.new()
+		mat.shader = _trail_shader
+		mat.set_shader_parameter("tint", base_c)
+		mat.set_shader_parameter("alpha_val", 0.0)
+		wisp.material_override = mat
+		add_child(wisp)
+		_trail_wisps.append(wisp)
+		_trail_mats.append(mat)
+		_trail_ages.append(1.0)
+
+func _step_trail_wisps(delta: float) -> void:
+	var start_sc: float = 1.25 if kind == GameEnums.UtilityType.MOLLY else 0.92
+	for i: int in range(_trail_wisps.size()):
+		var age: float = _trail_ages[i]
+		if age >= 0.22:
+			continue
+		age += delta
+		_trail_ages[i] = age
+		var wisp: MeshInstance3D = _trail_wisps[i]
+		if age >= 0.22:
+			wisp.visible = false
+		else:
+			var t: float = age / 0.22
+			var inv: float = 1.0 - t
+			wisp.scale = Vector3.ONE * lerpf(0.14, start_sc, inv * inv)
+			_trail_mats[i].set_shader_parameter("alpha_val", 0.85 * inv)
+
+func _spawn_trail_wisp() -> void:
+	_init_trail_pool()
+	var idx: int = _trail_cursor
+	_trail_cursor = (_trail_cursor + 1) % MAX_TRAIL_WISPS
+	var wisp: MeshInstance3D = _trail_wisps[idx]
+	wisp.visible = true
 	wisp.global_position = global_position
-	var tw: Tween = wisp.create_tween()
-	tw.tween_property(wisp, "scale", Vector3.ONE * 0.14, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_method(func(v: float) -> void:
-		mat.set_shader_parameter("alpha_val", v)
-	, 0.85, 0.0, 0.22)
-	tw.tween_callback(wisp.queue_free)
+	wisp.scale = Vector3.ONE * (1.25 if kind == GameEnums.UtilityType.MOLLY else 0.92)
+	_trail_ages[idx] = 0.0
+	_trail_mats[idx].set_shader_parameter("alpha_val", 0.85)
 
 func _trigger() -> void:
 	if _done:

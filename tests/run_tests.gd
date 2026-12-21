@@ -1,5 +1,8 @@
 extends Node
 
+const OnlineServiceScript := preload("res://networking/online_service.gd")
+const RelayPeerScript := preload("res://networking/ws_relay_peer.gd")
+
 var passed: int = 0
 var failed: int = 0
 
@@ -37,6 +40,7 @@ func _run_all() -> void:
 	await _test_movement_and_clipping()
 	await _test_hitboxes()
 	await _test_kill_animations()
+	_test_online_cloud_helpers()
 	print("=== Summary: %d PASSED, %d FAILED ===" % [passed, failed])
 	get_tree().quit(0 if failed == 0 else 1)
 
@@ -109,13 +113,14 @@ func _test_weapon_controller() -> void:
 	_check(s_crouch < s_walk, "Crouching reduces movement error")
 	_check(s_still < s_walk and s_walk < s_run and s_run < s_air, "Movement spread order: still < walk < run < air")
 
-	# Fire shot and check recoil vs spread separation (Vandal first 3 shots are recoilless)
+	# Fire shot and check recoil vs spread separation (Vandal has a light 0.35 deg first-shot kick, then flat on shot 2)
 	var r: Dictionary = wc.step(1.0 / 60.0, true, false, false, 0.0, true, false, Vector3.ZERO, Basis.IDENTITY, 12345)
 	_check(bool(r["fired"]), "Firing triggers shot")
 	_check(wc.mag == vandal.magazine_size - 1, "Firing consumes 1 bullet")
-	_check(wc.recoil_offset == Vector2.ZERO, "Vandal 1st shot is recoilless")
+	var v_first_kick: float = vandal.get_recoil_kick(0).x
+	_check(v_first_kick > 0.0 and is_equal_approx(wc.recoil_offset.x, v_first_kick) and is_equal_approx(wc.recoil_offset.y, 0.0), "Vandal 1st shot applies light vertical recoil kick (%.2f deg)" % v_first_kick)
 	_check(wc.fire_spread > 0.0, "Continuous fire adds firing error")
-	# Fire shots 2 and 3 (3rd shot fires recoilless, then queues kick for shot 4)
+	# Fire shots 2 and 3 (2nd shot keeps recoil flat, 3rd shot queues main climb)
 	for s: int in range(2, 4):
 		var fired_s: bool = false
 		for _t: int in range(12):
@@ -125,8 +130,8 @@ func _test_weapon_controller() -> void:
 				break
 		_check(fired_s, "Vandal shot %d fires cleanly" % s)
 		if s == 2:
-			_check(wc.recoil_offset == Vector2.ZERO, "Vandal 2nd shot keeps recoil_offset at zero (3rd shot recoilless)")
-	_check(wc.recoil_offset.x > 0.0, "Recoil shifts aim offset upward after Vandal's 3 recoilless shots")
+			_check(is_equal_approx(wc.recoil_offset.x, v_first_kick) and is_equal_approx(wc.recoil_offset.y, 0.0), "Vandal 2nd shot holds recoil_offset flat at first-shot kick")
+	_check(wc.recoil_offset.x > v_first_kick, "Recoil shifts aim offset further upward after Vandal's 3rd shot")
 
 	# Reload check (account for 3 shots fired above)
 	wc.start_reload()
@@ -1211,28 +1216,32 @@ func _test_recoil_camera_alignment() -> void:
 	var vandal: WeaponResource = WeaponRegistry.get_weapon("vandal")
 	p.weapon_ctrl.equip(vandal, vandal.magazine_size, vandal.reserve_ammo, true)
 
-	# Verify Phantom first 5 shots are recoilless (zero recoil_offset before shot 5 finishes)
+	# Verify Phantom has a light first-shot kick, stays flat through shot 5, then climbs on shot 6
 	var phantom: WeaponResource = WeaponRegistry.get_weapon("phantom")
 	p.weapon_ctrl.equip(phantom, phantom.magazine_size, phantom.reserve_ammo, true)
+	var ph_first_kick: float = phantom.get_recoil_kick(0).x
 	var dt: float = 1.0 / 60.0
 	var ph_shots: int = 0
-	var ph_first_five_zero: bool = true
+	var ph_flat_through_five: bool = true
 	for i: int in range(60):
 		var before_ro: Vector2 = p.weapon_ctrl.recoil_offset
 		var res_p: Dictionary = p.weapon_ctrl.step(dt, true, false, false, 0.0, true, false, p.get_eye_position(), p.get_aim_basis(), 200 + i)
 		if bool(res_p["fired"]):
 			ph_shots += 1
-			if ph_shots <= 5 and before_ro != Vector2.ZERO:
-				ph_first_five_zero = false
+			if ph_shots == 1 and before_ro != Vector2.ZERO:
+				ph_flat_through_five = false
+			elif ph_shots >= 2 and ph_shots <= 5 and (not is_equal_approx(before_ro.x, ph_first_kick) or not is_equal_approx(before_ro.y, 0.0)):
+				ph_flat_through_five = false
 			if ph_shots == 5:
 				break
-	_check(ph_shots == 5 and ph_first_five_zero and p.weapon_ctrl.recoil_offset.x > 0.0, "Phantom first 5 shots are recoilless, then climbs on shot 6")
+	_check(ph_shots == 5 and ph_first_kick > 0.0 and ph_flat_through_five and p.weapon_ctrl.recoil_offset.x > ph_first_kick, "Phantom applies light first-shot kick (%.2f deg), holds flat through shot 5, then climbs on shot 6" % ph_first_kick)
 
 	# Equip Vandal and simulate spray past 12 shots to verify plateau + side-to-side sway
 	p.weapon_ctrl.equip(vandal, vandal.magazine_size, vandal.reserve_ammo, true)
+	var v_first_kick: float = vandal.get_recoil_kick(0).x
 	var base_pitch: float = p.aim_pitch
 	var v_shots: int = 0
-	var v_first_three_zero: bool = true
+	var v_flat_through_three: bool = true
 	var max_pitch_at_12: float = 0.0
 	var max_pitch_after_12: float = 0.0
 	var min_yaw_after_12: float = 999.0
@@ -1243,8 +1252,10 @@ func _test_recoil_camera_alignment() -> void:
 		p._process(dt)
 		if bool(res_v["fired"]):
 			v_shots += 1
-			if v_shots <= 3 and before_v != Vector2.ZERO:
-				v_first_three_zero = false
+			if v_shots == 1 and before_v != Vector2.ZERO:
+				v_flat_through_three = false
+			elif v_shots >= 2 and v_shots <= 3 and (not is_equal_approx(before_v.x, v_first_kick) or not is_equal_approx(before_v.y, 0.0)):
+				v_flat_through_three = false
 			if v_shots == 12:
 				max_pitch_at_12 = before_v.x
 			elif v_shots > 12:
@@ -1255,7 +1266,7 @@ func _test_recoil_camera_alignment() -> void:
 				break
 
 	var ro: Vector2 = p.weapon_ctrl.recoil_offset
-	_check(v_first_three_zero, "Vandal first 3 shots are recoilless")
+	_check(v_first_kick > 0.0 and v_flat_through_three, "Vandal applies light first-shot kick (%.2f deg) and holds flat through shot 3" % v_first_kick)
 	_check(max_pitch_at_12 > 6.5 and max_pitch_at_12 < 8.5 and is_equal_approx(max_pitch_after_12, max_pitch_at_12), "Vandal recoil maxes out at shot 12 (%.2f deg) with zero extra vertical climb" % max_pitch_at_12)
 	_check(min_yaw_after_12 < -0.5 and max_yaw_after_12 > 0.5, "Vandal recoil goes side-to-side after shot 12 (yaw %.2f..%.2f deg)" % [min_yaw_after_12, max_yaw_after_12])
 	var cam_pitch_deg: float = rad_to_deg(p.camera_pivot.rotation.x - base_pitch)
@@ -1281,3 +1292,27 @@ func _test_recoil_camera_alignment() -> void:
 	_check(p.weapon_ctrl.recoil_offset == Vector2.ZERO, "Weapon recoil_offset recovers to zero after firing stops")
 	_check(absf(p.camera_pivot.rotation.x - base_pitch) < deg_to_rad(0.05) and absf(p.camera_pivot.rotation.y) < deg_to_rad(0.05), "Camera drifts smoothly back to original aim angle after firing stops")
 	p.queue_free()
+
+func _test_online_cloud_helpers() -> void:
+	_check(OnlineServiceScript.normalize_registry_url("https://demo.workers.dev/") == "https://demo.workers.dev", "OnlineService trims trailing slash from registry URL")
+	_check(OnlineServiceScript.normalize_registry_url("127.0.0.1:8787") == "http://127.0.0.1:8787", "OnlineService uses http:// for local registry dev URL")
+	_check(OnlineServiceScript.normalize_registry_url("demo.workers.dev") == "https://demo.workers.dev", "OnlineService defaults remote registry URL to https://")
+	_check(OnlineServiceScript.registry_to_ws_origin("https://demo.workers.dev/") == "wss://demo.workers.dev", "OnlineService converts https registry to wss origin")
+	_check(OnlineServiceScript.build_relay_url("https://demo.workers.dev", "k7m-9qx") == "wss://demo.workers.dev/api/relay/K7M9QX", "OnlineService builds normalized relay WebSocket URL")
+	_check(OnlineServiceScript.is_valid_room_code("K7M9QX"), "OnlineService accepts valid 6-char room code")
+	_check(not OnlineServiceScript.is_valid_room_code("00OILL"), "OnlineService rejects ambiguous room code chars")
+	_check(not OnlineServiceScript.is_valid_room_code("ABC"), "OnlineService rejects short room code")
+
+	var payload: PackedByteArray = PackedByteArray([10, 20, 30, 40, 255])
+	var frame: PackedByteArray = RelayPeerScript.encode_data_frame(-42, 2, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE, payload)
+	var decoded: Dictionary = RelayPeerScript.decode_data_frame(frame)
+	_check(int(decoded.get("peer", 0)) == -42, "WebSocketRelayPeer preserves signed peer ID in frame header")
+	_check(int(decoded.get("channel", -1)) == 2, "WebSocketRelayPeer preserves channel in frame header")
+	_check(int(decoded.get("mode", -1)) == MultiplayerPeer.TRANSFER_MODE_UNRELIABLE, "WebSocketRelayPeer preserves transfer mode in frame header")
+	_check((decoded.get("data", PackedByteArray()) as PackedByteArray) == payload, "WebSocketRelayPeer round-trips binary payload losslessly")
+	var bad: Dictionary = RelayPeerScript.decode_data_frame(PackedByteArray([0x02, 1, 2, 3, 4]))
+	_check(bad.is_empty(), "WebSocketRelayPeer rejects non-DATA frames in decode_data_frame")
+
+	var relay_peer_inst: RelayPeerScript = RelayPeerScript.new()
+	_check(relay_peer_inst._get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED, "WebSocketRelayPeer starts disconnected")
+	_check(relay_peer_inst._is_server_relay_supported(), "WebSocketRelayPeer reports server relay support")

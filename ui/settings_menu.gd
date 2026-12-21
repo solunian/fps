@@ -121,6 +121,8 @@ func _capture_snapshot() -> void:
 		"auto_equip_best_weapon": SettingsManager.auto_equip_best_weapon,
 		"mute_when_unfocused": SettingsManager.mute_when_unfocused,
 		"show_net_stats": SettingsManager.show_net_stats,
+		"online_registry_url": SettingsManager.online_registry_url,
+		"online_prefer_relay": SettingsManager.online_prefer_relay,
 		"crosshair_color": SettingsManager.crosshair_color,
 		"crosshair_inner_opacity": SettingsManager.crosshair_inner_opacity,
 		"crosshair_size": SettingsManager.crosshair_size,
@@ -155,6 +157,8 @@ func _restore_snapshot() -> void:
 	SettingsManager.auto_equip_best_weapon = bool(_snap_cfg["auto_equip_best_weapon"])
 	SettingsManager.mute_when_unfocused = bool(_snap_cfg["mute_when_unfocused"])
 	SettingsManager.show_net_stats = bool(_snap_cfg["show_net_stats"])
+	SettingsManager.online_registry_url = str(_snap_cfg["online_registry_url"])
+	SettingsManager.online_prefer_relay = bool(_snap_cfg["online_prefer_relay"])
 	SettingsManager.crosshair_color = _snap_cfg["crosshair_color"] as Color
 	SettingsManager.crosshair_inner_opacity = float(_snap_cfg["crosshair_inner_opacity"])
 	SettingsManager.crosshair_size = float(_snap_cfg["crosshair_size"])
@@ -535,7 +539,21 @@ func _build_gameplay_tab() -> Control:
 			SettingsManager.apply_audio()
 	)))
 
-	vb.add_child(_make_section_title("Diagnostics"))
+	vb.add_child(_make_section_title("Online & Diagnostics"))
+	var reg_edit: LineEdit = LineEdit.new()
+	reg_edit.text = SettingsManager.online_registry_url
+	reg_edit.placeholder_text = "https://fps-online-lobby.<subdomain>.workers.dev"
+	reg_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_line_edit(reg_edit)
+	reg_edit.text_changed.connect(func(txt: String) -> void:
+		SettingsManager.online_registry_url = txt.strip_edges()
+	)
+	vb.add_child(_setting_row(_labeled_row("Online Registry URL", reg_edit)))
+	vb.add_child(_setting_row(_toggle_row(
+		"Prefer Cloud Relay (Zero Port Forward)",
+		SettingsManager.online_prefer_relay,
+		func(on: bool) -> void: SettingsManager.online_prefer_relay = on
+	)))
 	vb.add_child(_setting_row(_toggle_row(
 		"Show Network Diagnostics Overlay (F3)",
 		SettingsManager.show_net_stats,

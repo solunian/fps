@@ -192,6 +192,54 @@ var _life: float = 0.34
 var _fade_duration: float = 2.0
 var _base_alpha: float = 0.68
 
+static var _tracer_pool: Array[TracerLine] = []
+static var _smoke_pool: Array[TracerLine] = []
+const MAX_TRACER_POOL: int = 40
+const MAX_SMOKE_POOL: int = 12
+
+static func _acquire_pooled(parent: Node, is_smoke: bool, color: Color, is_op: bool) -> TracerLine:
+	var pool: Array[TracerLine] = _smoke_pool if is_smoke else _tracer_pool
+	while not pool.is_empty():
+		var cand: TracerLine = pool.pop_back() as TracerLine
+		if cand == null or not is_instance_valid(cand) or not cand.is_inside_tree():
+			continue
+		if cand.get_parent() != parent:
+			cand.queue_free()
+			continue
+		if cand._is_op == is_op and cand._is_smoke == is_smoke:
+			cand.visible = true
+			cand.set_process(true)
+			if cand._mat != null:
+				cand._mat.albedo_color = Color(1.06, 1.07, 1.10, 0.68) if is_smoke else Color(color.r, color.g, color.b, 1.0)
+			return cand
+		cand.queue_free()
+	var node: TracerLine = TracerLine.new()
+	node._is_smoke = is_smoke
+	node._is_op = is_op
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = _quad_mesh
+	mi.layers = 1
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var base_mat: StandardMaterial3D = _get_smoke_mat() if is_smoke else _get_tracer_mat(color, is_op)
+	var mat: StandardMaterial3D = base_mat.duplicate() as StandardMaterial3D
+	mat.albedo_color = Color(1.06, 1.07, 1.10, 0.68) if is_smoke else Color(color.r, color.g, color.b, 1.0)
+	mi.material_override = mat
+	node._mesh = mi
+	node._mat = mat
+	node.add_child(mi)
+	parent.add_child(node)
+	return node
+
+func _recycle() -> void:
+	visible = false
+	set_process(false)
+	var pool: Array[TracerLine] = _smoke_pool if _is_smoke else _tracer_pool
+	var cap: int = MAX_SMOKE_POOL if _is_smoke else MAX_TRACER_POOL
+	if pool.size() < cap and is_inside_tree():
+		pool.append(self)
+	else:
+		queue_free()
+
 static func spawn(parent: Node, start_pos: Vector3, end_pos: Vector3, color: Color = DEFAULT_TRACER_COLOR, is_op: bool = false) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
@@ -199,9 +247,7 @@ static func spawn(parent: Node, start_pos: Vector3, end_pos: Vector3, color: Col
 	if dist < 0.7:
 		return
 	_ensure_assets()
-	var node: TracerLine = TracerLine.new()
-	parent.add_child(node)
-	node._is_op = is_op
+	var node: TracerLine = _acquire_pooled(parent, false, color, is_op)
 	node._start = start_pos
 	node._total_dist = dist
 	node._dir = (end_pos - start_pos).normalized()
@@ -210,17 +256,6 @@ static func spawn(parent: Node, start_pos: Vector3, end_pos: Vector3, color: Col
 	node._tail_dist = 0.0
 	node._age = 0.0
 	node._life = clampf(0.48 + dist * 0.0040, 0.48, 0.74) if is_op else clampf(0.32 + dist * 0.0030, 0.32, 0.48)
-
-	var mi: MeshInstance3D = MeshInstance3D.new()
-	mi.mesh = _quad_mesh
-	mi.layers = 1
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat: StandardMaterial3D = _get_tracer_mat(color, is_op).duplicate() as StandardMaterial3D
-	mat.albedo_color = Color(color.r, color.g, color.b, 1.0)
-	mi.material_override = mat
-	node._mesh = mi
-	node._mat = mat
-	node.add_child(mi)
 	node._update_billboard(node._tail_dist, node._head_dist, 1.48 if is_op else 1.24)
 
 static func spawn_smoke_trail(parent: Node, start_pos: Vector3, end_pos: Vector3, fade_duration: float = 2.0) -> void:
@@ -230,9 +265,7 @@ static func spawn_smoke_trail(parent: Node, start_pos: Vector3, end_pos: Vector3
 	if dist < 0.7:
 		return
 	_ensure_assets()
-	var node: TracerLine = TracerLine.new()
-	parent.add_child(node)
-	node._is_smoke = true
+	var node: TracerLine = _acquire_pooled(parent, true, DEFAULT_TRACER_COLOR, false)
 	node._start = start_pos
 	node._total_dist = dist
 	node._dir = (end_pos - start_pos).normalized()
@@ -241,17 +274,6 @@ static func spawn_smoke_trail(parent: Node, start_pos: Vector3, end_pos: Vector3
 	node._age = 0.0
 	node._head_dist = minf(dist, 6.0)
 	node._tail_dist = 0.0
-
-	var mi: MeshInstance3D = MeshInstance3D.new()
-	mi.mesh = _quad_mesh
-	mi.layers = 1
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat: StandardMaterial3D = _get_smoke_mat().duplicate() as StandardMaterial3D
-	mat.albedo_color = Color(1.06, 1.07, 1.10, node._base_alpha)
-	mi.material_override = mat
-	node._mesh = mi
-	node._mat = mat
-	node.add_child(mi)
 	node._update_billboard(0.0, node._head_dist, 1.0)
 
 func _update_billboard(tail_d: float, head_d: float, width_mult: float, drift_up: float = 0.0) -> void:
@@ -288,7 +310,7 @@ func _process(delta: float) -> void:
 	if _is_smoke:
 		_head_dist = minf(_total_dist, _head_dist + _smoke_speed * delta)
 		if _age >= _fade_duration:
-			queue_free()
+			_recycle()
 			return
 		var t: float = clampf(_age / _fade_duration, 0.0, 1.0)
 		var ease_out: float = 1.0 - (1.0 - t) * (1.0 - t)
@@ -302,7 +324,7 @@ func _process(delta: float) -> void:
 		return
 
 	if _age >= _life:
-		queue_free()
+		_recycle()
 		return
 	_head_dist = minf(_total_dist, _head_dist + _head_speed * delta)
 	var t_tr: float = clampf(_age / _life, 0.0, 1.0)
