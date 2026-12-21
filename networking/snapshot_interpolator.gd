@@ -37,6 +37,8 @@ func push_snapshot(
 	grounded: bool,
 	vel: Vector3 = Vector3.ZERO
 ) -> void:
+	if not is_finite(server_time) or not pos.is_finite() or not is_finite(yaw) or not is_finite(pitch):
+		return
 	if not _snapshots.is_empty() and server_time <= float(_snapshots.back()["t"]):
 		return
 	var has_vel: bool = vel.is_finite() and vel.length_squared() > 0.0001

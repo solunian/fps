@@ -199,8 +199,11 @@ func _find_visible_enemy(all_players: Dictionary, space_state: PhysicsDirectSpac
 		_los_query.collide_with_areas = true
 		_los_query.collide_with_bodies = true
 	for pid_var: Variant in all_players.keys():
-		var other: PlayerController = all_players[pid_var] as PlayerController
-		if other == null or other == player or not other.health_comp.is_alive:
+		var other_v: Variant = all_players[pid_var]
+		if not is_instance_valid(other_v):
+			continue
+		var other: PlayerController = other_v as PlayerController
+		if other == null or other == player or other.health_comp == null or not other.health_comp.is_alive:
 			continue
 		if not GameEnums.can_damage(player.team, other.team, player.peer_id, other.peer_id):
 			continue

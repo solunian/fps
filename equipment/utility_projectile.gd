@@ -140,7 +140,7 @@ void fragment() {
 func setup(u_kind: int, p_thrower: int, origin: Vector3, dir: Vector3, is_lob: bool = false) -> void:
 	kind = u_kind
 	thrower_id = p_thrower
-	global_position = origin
+	global_position = origin if origin.is_finite() else Vector3.ZERO
 	collision_layer = GameEnums.LAYER_PROJECTILE
 	collision_mask = GameEnums.LAYER_WORLD
 	var speed: float = 16.0 if (u_kind == GameEnums.UtilityType.FLASH or u_kind == GameEnums.UtilityType.MOLLY) else 14.0
@@ -148,7 +148,8 @@ func setup(u_kind: int, p_thrower: int, origin: Vector3, dir: Vector3, is_lob: b
 	if is_lob and u_kind == GameEnums.UtilityType.MOLLY:
 		speed = 7.5
 		up_boost = 2.0
-	velocity = dir.normalized() * speed + Vector3.UP * up_boost
+	var safe_dir: Vector3 = dir.normalized() if (dir.is_finite() and dir.length_squared() > 0.0001) else Vector3.FORWARD
+	velocity = safe_dir * speed + Vector3.UP * up_boost
 	fuse_timer = 0.95 if u_kind == GameEnums.UtilityType.FLASH else (2.4 if u_kind == GameEnums.UtilityType.MOLLY else 1.5)
 	max_flight_time = (0.42 if is_lob else 0.85) if u_kind == GameEnums.UtilityType.MOLLY else 99.0
 

@@ -40,3 +40,9 @@ Desktop.ini
 # Editor / IDE
 .vscode/
 .idea/
+
+# Cloud worker / Node / local secrets
+node_modules/
+.wrangler/
+.env
+.env.*

@@ -50,8 +50,10 @@ func award_round_end(winning_team: int, player_teams: Dictionary) -> void:
 	var streak: int = int(team_loss_streak.get(losing_team, 0)) + 1
 	team_loss_streak[losing_team] = streak
 
-	var loss_idx: int = clampi(streak - 1, 0, GameState.loss_rewards.size() - 1)
-	var loss_pay: int = GameState.loss_rewards[loss_idx]
+	var loss_pay: int = 0
+	if not GameState.loss_rewards.is_empty():
+		var loss_idx: int = clampi(streak - 1, 0, GameState.loss_rewards.size() - 1)
+		loss_pay = GameState.loss_rewards[loss_idx]
 
 	for pid_var: Variant in player_teams.keys():
 		var pid: int = int(pid_var)
@@ -78,10 +80,14 @@ func get_snapshot() -> Dictionary:
 
 func apply_snapshot(snap: Dictionary) -> void:
 	credits.clear()
-	var c: Dictionary = snap.get("credits", {}) as Dictionary
-	for k: Variant in c.keys():
-		credits[int(k)] = int(c[k])
-	var ls: Dictionary = snap.get("loss_streak", {}) as Dictionary
-	for k: Variant in ls.keys():
-		team_loss_streak[int(k)] = int(ls[k])
+	var c_var: Variant = snap.get("credits", {})
+	if c_var is Dictionary:
+		var c: Dictionary = c_var as Dictionary
+		for k: Variant in c.keys():
+			credits[int(k)] = int(c[k])
+	var ls_var: Variant = snap.get("loss_streak", {})
+	if ls_var is Dictionary:
+		var ls: Dictionary = ls_var as Dictionary
+		for k: Variant in ls.keys():
+			team_loss_streak[int(k)] = int(ls[k])
 	economy_updated.emit()

@@ -1110,7 +1110,8 @@ func _apply_loadout_state(state: Dictionary) -> void:
 	_secondary_id = str(state.get("secondary_id", "classic"))
 	_armor_type = int(state.get("armor_type", GameEnums.ArmorType.NONE))
 	_armor_val = float(state.get("armor", 0.0))
-	var u: Dictionary = state.get("utility", {}) as Dictionary
+	var raw_u: Variant = state.get("utility", {})
+	var u: Dictionary = raw_u as Dictionary if raw_u is Dictionary else {}
 	_util_counts = {
 		GameEnums.UtilityType.SMOKE: int(u.get(GameEnums.UtilityType.SMOKE, u.get(str(GameEnums.UtilityType.SMOKE), 0))),
 		GameEnums.UtilityType.FLASH: int(u.get(GameEnums.UtilityType.FLASH, u.get(str(GameEnums.UtilityType.FLASH), 0))),
@@ -1119,9 +1120,11 @@ func _apply_loadout_state(state: Dictionary) -> void:
 	}
 	_refundable_count = int(state.get("refundable_count", 0))
 	_refundable_last_cost = int(state.get("refundable_last_cost", 0))
-	_refundable_weapon_ids = (state.get("refundable_weapons", {}) as Dictionary).duplicate()
+	var raw_rw: Variant = state.get("refundable_weapons", {})
+	_refundable_weapon_ids = (raw_rw as Dictionary).duplicate() if raw_rw is Dictionary else {}
 	_refundable_armor = bool(state.get("refundable_armor", false))
-	_refundable_utils = (state.get("refundable_utils", {}) as Dictionary).duplicate()
+	var raw_ru: Variant = state.get("refundable_utils", {})
+	_refundable_utils = (raw_ru as Dictionary).duplicate() if raw_ru is Dictionary else {}
 
 # ===================== REFRESH HELPERS =====================
 

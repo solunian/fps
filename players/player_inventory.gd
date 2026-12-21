@@ -43,14 +43,14 @@ func refill_for_new_round(retain_weapons: bool) -> void:
 		return
 	# Retained weapons keep their type and get topped up reserve
 	if not primary.is_empty():
-		var w: WeaponResource = WeaponRegistry.get_weapon(str(primary["id"]))
+		var w: WeaponResource = WeaponRegistry.get_weapon(str(primary.get("id", "")))
 		if w != null:
 			primary["mag"] = w.magazine_size
 			primary["reserve"] = w.reserve_ammo
 	if secondary.is_empty():
 		secondary = _make_weapon_entry(WeaponRegistry.get_default_secondary())
 	else:
-		var ws: WeaponResource = WeaponRegistry.get_weapon(str(secondary["id"]))
+		var ws: WeaponResource = WeaponRegistry.get_weapon(str(secondary.get("id", "")))
 		if ws != null:
 			secondary["mag"] = ws.magazine_size
 			secondary["reserve"] = ws.reserve_ammo
@@ -210,10 +210,14 @@ func to_dict() -> Dictionary:
 	}
 
 func from_dict(d: Dictionary) -> void:
-	primary = (d.get("primary", {}) as Dictionary).duplicate()
-	secondary = (d.get("secondary", {}) as Dictionary).duplicate()
-	melee = (d.get("melee", {}) as Dictionary).duplicate()
-	var u: Dictionary = d.get("utility", {}) as Dictionary
+	var p_var: Variant = d.get("primary", {})
+	primary = (p_var as Dictionary).duplicate() if p_var is Dictionary else {}
+	var s_var: Variant = d.get("secondary", {})
+	secondary = (s_var as Dictionary).duplicate() if s_var is Dictionary else {}
+	var m_var: Variant = d.get("melee", {})
+	melee = (m_var as Dictionary).duplicate() if m_var is Dictionary else {}
+	var u_var: Variant = d.get("utility", {})
+	var u: Dictionary = (u_var as Dictionary) if u_var is Dictionary else {}
 	utility = {
 		GameEnums.UtilityType.SMOKE: int(u.get(GameEnums.UtilityType.SMOKE, u.get(str(GameEnums.UtilityType.SMOKE), 0))),
 		GameEnums.UtilityType.FLASH: int(u.get(GameEnums.UtilityType.FLASH, u.get(str(GameEnums.UtilityType.FLASH), 0))),
@@ -224,7 +228,9 @@ func from_dict(d: Dictionary) -> void:
 	has_objective = bool(d.get("has_objective", false))
 	active_slot = int(d.get("active_slot", GameEnums.WeaponSlot.SECONDARY))
 	prep_purchases.clear()
-	for entry_v: Variant in d.get("prep_purchases", []):
-		if entry_v is Dictionary:
-			prep_purchases.append((entry_v as Dictionary).duplicate())
+	var pp_var: Variant = d.get("prep_purchases", [])
+	if pp_var is Array:
+		for entry_v: Variant in pp_var as Array:
+			if entry_v is Dictionary:
+				prep_purchases.append((entry_v as Dictionary).duplicate())
 	inventory_changed.emit()

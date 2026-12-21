@@ -18,6 +18,8 @@ static func compute_clamped_rewind(
 	peer_ping_ms: int,
 	fallback_interp_delay: float = SnapshotInterpolator.DEFAULT_INTERP_DELAY
 ) -> float:
+	if not is_finite(server_time):
+		return 0.0
 	var half_rtt: float = clampf(float(peer_ping_ms) * 0.0005, 0.0, MAX_REWIND_SECONDS)
 	var peer_max_rewind: float = clampf(
 		half_rtt + SnapshotInterpolator.MAX_INTERP_DELAY + 0.04,
@@ -25,7 +27,7 @@ static func compute_clamped_rewind(
 		MAX_REWIND_SECONDS
 	)
 	var raw_rewind: float
-	if view_time < 0.0 or is_nan(view_time) or is_inf(view_time):
+	if view_time < 0.0 or not is_finite(view_time):
 		raw_rewind = half_rtt + fallback_interp_delay
 	else:
 		raw_rewind = server_time - view_time
@@ -34,13 +36,11 @@ static func compute_clamped_rewind(
 func record_frame(sim_time: float, players: Dictionary) -> void:
 	var snap: Dictionary = {}
 	for pid: int in players.keys():
-		var p: Node3D = players[pid] as Node3D
+		var p: PlayerController = players[pid] as PlayerController
 		if p == null or not is_instance_valid(p):
 			continue
-		if p.has_method("get") or p.get("health_comp") != null:
-			var hc: HealthComponent = p.health_comp as HealthComponent
-			if hc != null and not hc.is_alive:
-				continue
+		if p.health_comp == null or not p.health_comp.is_alive:
+			continue
 		snap[pid] = {
 			"pos": p.global_position,
 			"crouched": bool(p.is_crouched),
@@ -108,7 +108,7 @@ func execute_rewound(
 			if pid == shooter_id or not players.has(pid):
 				continue
 			var p: PlayerController = players[pid] as PlayerController
-			if p == null or not is_instance_valid(p) or not p.health_comp.is_alive:
+			if p == null or not is_instance_valid(p) or p.health_comp == null or not p.health_comp.is_alive:
 				continue
 			saved[pid] = {
 				"pos": p.global_position,

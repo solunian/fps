@@ -144,8 +144,8 @@ void fragment() {
 
 func setup(p_thrower_id: int, origin: Vector3, dir: Vector3, p_curve_dir: float) -> void:
 	thrower_id = p_thrower_id
-	global_position = origin
-	_fwd = dir.normalized()
+	global_position = origin if origin.is_finite() else Vector3.ZERO
+	_fwd = dir.normalized() if (dir.is_finite() and dir.length_squared() > 0.0001) else Vector3.FORWARD
 	var flat_right: Vector3 = _fwd.cross(Vector3.UP)
 	if flat_right.length_squared() < 0.001:
 		flat_right = Vector3.RIGHT

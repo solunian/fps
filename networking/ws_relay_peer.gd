@@ -1,6 +1,8 @@
 class_name WebSocketRelayPeer
 extends MultiplayerPeerExtension
 
+signal relay_disconnected(reason: String)
+
 # Binary relay frame opcodes (must match cloud/lobby-worker/src/index.ts).
 const OP_DATA: int = 0x01
 const OP_ASSIGN_ID: int = 0x02
@@ -12,6 +14,8 @@ const OP_PING: int = 0x07
 const OP_PONG: int = 0x08
 const DATA_HEADER_SIZE: int = 7 # opcode:u8 + peer_id:s32(LE) + channel:u8 + mode:u8
 const MAX_PACKET_SIZE: int = 65536
+const OUTBOUND_BUFFER_SIZE: int = 262144
+const OUTBOUND_SNAPSHOT_SOFT_LIMIT: int = 196608
 const PING_INTERVAL_MSEC: int = 1000
 
 var socket: WebSocketPeer = null
@@ -30,13 +34,12 @@ var _room_closed_reason: String = ""
 
 static func encode_data_frame(peer_id: int, channel: int, mode: int, payload: PackedByteArray) -> PackedByteArray:
 	var frame: PackedByteArray = PackedByteArray()
-	frame.resize(DATA_HEADER_SIZE + payload.size())
+	frame.resize(DATA_HEADER_SIZE)
 	frame[0] = OP_DATA
 	frame.encode_s32(1, peer_id)
 	frame[5] = clampi(channel, 0, 255)
 	frame[6] = clampi(mode, 0, 2)
-	for i: int in range(payload.size()):
-		frame[DATA_HEADER_SIZE + i] = payload[i]
+	frame.append_array(payload)
 	return frame
 
 static func decode_data_frame(raw: PackedByteArray) -> Dictionary:
@@ -84,8 +87,8 @@ func get_close_reason() -> String:
 
 func _open_socket(full_url: String) -> Error:
 	socket = WebSocketPeer.new()
-	socket.outbound_buffer_size = 262144
-	socket.inbound_buffer_size = 262144
+	socket.outbound_buffer_size = OUTBOUND_BUFFER_SIZE
+	socket.inbound_buffer_size = OUTBOUND_BUFFER_SIZE
 	var err: Error = socket.connect_to_url(full_url)
 	if err != OK:
 		socket = null
@@ -120,6 +123,11 @@ func _put_packet_script(p_buffer: PackedByteArray) -> Error:
 	if p_buffer.size() > MAX_PACKET_SIZE:
 		return ERR_PARAMETER_RANGE_ERROR
 	var frame: PackedByteArray = encode_data_frame(_target_peer, _transfer_channel, int(_transfer_mode), p_buffer)
+	if _transfer_mode != MultiplayerPeer.TRANSFER_MODE_RELIABLE:
+		var buffered: int = socket.get_current_outbound_buffered_amount()
+		var limit: int = OUTBOUND_SNAPSHOT_SOFT_LIMIT if _transfer_channel == 1 else OUTBOUND_BUFFER_SIZE
+		if buffered + frame.size() > limit:
+			return ERR_BUSY
 	return socket.send(frame, WebSocketPeer.WRITE_MODE_BINARY)
 
 func _get_available_packet_count() -> int:
@@ -206,7 +214,9 @@ func _poll() -> void:
 			_room_closed_reason = reason
 		socket = null
 		var was_connected: bool = _status == MultiplayerPeer.CONNECTION_CONNECTED
+		var was_connecting: bool = _status == MultiplayerPeer.CONNECTION_CONNECTING
 		_status = MultiplayerPeer.CONNECTION_DISCONNECTED
+		_incoming_queue.clear()
 		if was_connected:
 			if _is_server_role:
 				for pid_v: Variant in _connected_peers.keys():
@@ -214,6 +224,8 @@ func _poll() -> void:
 			else:
 				peer_disconnected.emit(1)
 		_connected_peers.clear()
+		if was_connected or was_connecting:
+			relay_disconnected.emit(_room_closed_reason)
 		return
 
 	if ws_state != WebSocketPeer.STATE_OPEN:
@@ -260,8 +272,13 @@ func _poll() -> void:
 					if _connected_peers.erase(pid):
 						peer_disconnected.emit(pid)
 			OP_ROOM_CLOSED:
+				var was_conn: bool = _status == MultiplayerPeer.CONNECTION_CONNECTED
+				var was_server: bool = _is_server_role
 				_room_closed_reason = "Host closed the relay room."
+				if was_conn and not was_server:
+					peer_disconnected.emit(1)
 				_close()
+				relay_disconnected.emit(_room_closed_reason)
 				return
 			OP_PONG:
 				if raw.size() >= 5:

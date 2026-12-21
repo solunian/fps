@@ -36,6 +36,10 @@ func _ready() -> void:
 	if not SettingsManager.settings_changed.is_connected(_on_settings_changed):
 		SettingsManager.settings_changed.connect(_on_settings_changed)
 
+func _exit_tree() -> void:
+	if SettingsManager != null and SettingsManager.settings_changed.is_connected(_on_settings_changed):
+		SettingsManager.settings_changed.disconnect(_on_settings_changed)
+
 func _on_settings_changed() -> void:
 	_sync_position()
 

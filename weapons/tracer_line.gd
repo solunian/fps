@@ -197,11 +197,20 @@ static var _smoke_pool: Array[TracerLine] = []
 const MAX_TRACER_POOL: int = 40
 const MAX_SMOKE_POOL: int = 12
 
+static func clear_pools() -> void:
+	_tracer_pool.clear()
+	_smoke_pool.clear()
+
 static func _acquire_pooled(parent: Node, is_smoke: bool, color: Color, is_op: bool) -> TracerLine:
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return null
 	var pool: Array[TracerLine] = _smoke_pool if is_smoke else _tracer_pool
 	while not pool.is_empty():
-		var cand: TracerLine = pool.pop_back() as TracerLine
-		if cand == null or not is_instance_valid(cand) or not cand.is_inside_tree():
+		var cand_v: Variant = pool.pop_back()
+		if not is_instance_valid(cand_v):
+			continue
+		var cand: TracerLine = cand_v as TracerLine
+		if cand == null or not cand.is_inside_tree():
 			continue
 		if cand.get_parent() != parent:
 			cand.queue_free()
@@ -243,11 +252,15 @@ func _recycle() -> void:
 static func spawn(parent: Node, start_pos: Vector3, end_pos: Vector3, color: Color = DEFAULT_TRACER_COLOR, is_op: bool = false) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
 	var dist: float = start_pos.distance_to(end_pos)
 	if dist < 0.7:
 		return
 	_ensure_assets()
 	var node: TracerLine = _acquire_pooled(parent, false, color, is_op)
+	if node == null:
+		return
 	node._start = start_pos
 	node._total_dist = dist
 	node._dir = (end_pos - start_pos).normalized()
@@ -261,11 +274,15 @@ static func spawn(parent: Node, start_pos: Vector3, end_pos: Vector3, color: Col
 static func spawn_smoke_trail(parent: Node, start_pos: Vector3, end_pos: Vector3, fade_duration: float = 2.0) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
 	var dist: float = start_pos.distance_to(end_pos)
 	if dist < 0.7:
 		return
 	_ensure_assets()
 	var node: TracerLine = _acquire_pooled(parent, true, DEFAULT_TRACER_COLOR, false)
+	if node == null:
+		return
 	node._start = start_pos
 	node._total_dist = dist
 	node._dir = (end_pos - start_pos).normalized()
@@ -279,7 +296,8 @@ static func spawn_smoke_trail(parent: Node, start_pos: Vector3, end_pos: Vector3
 func _update_billboard(tail_d: float, head_d: float, width_mult: float, drift_up: float = 0.0) -> void:
 	var seg_len: float = maxf(0.22, head_d - tail_d)
 	var mid_pos: Vector3 = _start + _dir * ((head_d + tail_d) * 0.5) + Vector3.UP * drift_up
-	var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
+	var vp: Viewport = get_viewport() if is_inside_tree() else null
+	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
 	var to_cam: Vector3 = (cam.global_position - mid_pos) if cam != null else Vector3.BACK
 	var cam_dist: float = to_cam.length()
 	if cam_dist < 0.001:

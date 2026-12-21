@@ -66,6 +66,11 @@ var _online_pending_dedicated: bool = false
 var _online_pending_port: int = GameEnums.DEFAULT_PORT
 var _online_pending_transport: int = TransportMode.RELAY
 var _online_re_register_cooldown: float = 0.0
+var _online_session_gen: int = 0
+var _register_req_gen: int = -1
+var _resolve_req_gen: int = -1
+var _heartbeat_req_gen: int = -1
+var _upnp_req_gen: int = -1
 
 # peer_id -> {"name": String, "team": int, "ready": bool, "ping": int, "is_bot": bool}
 var players: Dictionary = {}
@@ -103,8 +108,8 @@ func _ready() -> void:
 	online_service.upnp_completed.connect(_on_upnp_completed)
 
 func _exit_tree() -> void:
-	if online_service != null and is_hosting and not online_room_code.is_empty() and not online_host_token.is_empty():
-		online_service.unregister_room(online_room_code, online_host_token)
+	stop_lan_scan()
+	_stop_lan_beacon()
 
 static func transport_name(mode: int) -> String:
 	match mode:
@@ -153,9 +158,9 @@ func _process(delta: float) -> void:
 			var msg: String = pkt.get_string_from_utf8()
 			if msg.begins_with(DISCOVERY_MAGIC + "|INFO|"):
 				var json_str: String = msg.substr((DISCOVERY_MAGIC + "|INFO|").length())
-				var parsed: Variant = JSON.parse_string(json_str)
-				if parsed is Dictionary:
-					var d: Dictionary = parsed as Dictionary
+				var json: JSON = JSON.new()
+				if json.parse(json_str) == OK and json.data is Dictionary:
+					var d: Dictionary = json.data as Dictionary
 					d["ip"] = from_ip
 					d["last_seen"] = Time.get_ticks_msec()
 					var key: String = "%s:%d" % [from_ip, int(d.get("port", GameEnums.DEFAULT_PORT))]
@@ -184,15 +189,35 @@ func _process(delta: float) -> void:
 		if _online_re_register_cooldown <= 0.0 and is_hosting and online_service != null and online_room_code.is_empty() and not online_server_name.is_empty():
 			_register_current_room_online()
 
+	# Guard against a zombie host if the Cloud Relay socket closed silently.
+	if is_hosting and relay_peer != null and relay_peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+		var close_reason: String = relay_peer.get_close_reason()
+		_on_relay_host_disconnected(close_reason if not close_reason.is_empty() else "Cloud Relay connection lost.")
+		return
+
 	# Periodic ping measurement fallback & scoreboard sync
 	if is_connected_client or is_hosting:
 		_ping_timer += delta
 		if _ping_timer >= 1.0:
 			_ping_timer = 0.0
-			if not is_hosting and multiplayer.has_multiplayer_peer():
+			if not is_hosting and _can_rpc():
 				_rpc_ping.rpc_id(1, Time.get_ticks_msec())
 			elif is_hosting:
 				_broadcast_pings()
+
+func _can_rpc() -> bool:
+	return multiplayer.has_multiplayer_peer() and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+func _human_player_count() -> int:
+	var count: int = 0
+	for pid_v: Variant in players.keys():
+		if not bool(players[pid_v].get("is_bot", false)):
+			count += 1
+	return count
+
+func _update_refuse_new_connections() -> void:
+	if is_hosting and multiplayer.has_multiplayer_peer():
+		multiplayer.multiplayer_peer.refuse_new_connections = _human_player_count() >= GameState.max_players
 
 func is_network_active() -> bool:
 	return multiplayer.has_multiplayer_peer() and (is_hosting or is_connected_client)
@@ -241,10 +266,7 @@ func _select_lan_ip(interfaces: Array) -> String:
 
 func host_game(port: int = GameEnums.DEFAULT_PORT, max_players: int = 10, dedicated: bool = false) -> Error:
 	disconnect_game(false)
-	active_port = port
 	server_ip_hint = get_local_ip()
-	GameState.is_dedicated_server = dedicated
-	GameState.is_offline_practice = false
 
 	enet_peer = ENetMultiplayerPeer.new()
 	var err: Error = enet_peer.create_server(port, maxi(2, max_players), NET_CHANNEL_COUNT)
@@ -253,6 +275,10 @@ func host_game(port: int = GameEnums.DEFAULT_PORT, max_players: int = 10, dedica
 		connection_failed.emit("Failed to host on port %d (error %d)" % [port, err])
 		return err
 
+	active_port = port
+	transport_mode = TransportMode.ENET
+	GameState.is_dedicated_server = dedicated
+	GameState.is_offline_practice = false
 	multiplayer.multiplayer_peer = enet_peer
 	is_hosting = true
 	is_connected_client = false
@@ -266,6 +292,7 @@ func host_game(port: int = GameEnums.DEFAULT_PORT, max_players: int = 10, dedica
 			"ping": 0,
 			"is_bot": false,
 		}
+	_update_refuse_new_connections()
 
 	_start_lan_beacon()
 	players_updated.emit()
@@ -348,6 +375,7 @@ func join_by_code(code: String) -> void:
 		connection_failed.emit("Online service unavailable.")
 		return
 	var clean_code: String = OnlineServiceScript.normalize_room_code(code)
+	_resolve_req_gen = _online_session_gen
 	_set_online_status("Looking up room %s..." % clean_code)
 	online_service.lookup_room_code(clean_code)
 
@@ -411,41 +439,32 @@ func host_online_game(
 		return ERR_UNAVAILABLE
 
 	disconnect_game(false)
-	active_port = port
-	online_is_public = is_public
-	online_server_name = server_name.strip_edges()
-	if online_server_name.is_empty():
-		online_server_name = "FPS Dedicated Server" if dedicated else "%s's Online Lobby" % SettingsManager.player_name
-	online_public_host_override = public_host_override.strip_edges()
-	online_ws_url = ws_url_override.strip_edges()
-	transport_mode = t_mode
-	_online_pending_host = true
-	_online_pending_max_players = maxi(2, max_players)
-	_online_pending_dedicated = dedicated
-	_online_pending_port = port
-	_online_pending_transport = t_mode
-	GameState.max_players = clampi(max_players, 2, 10)
-	GameState.is_dedicated_server = dedicated
-	GameState.is_offline_practice = false
+	var clean_name: String = server_name.strip_edges()
+	if clean_name.is_empty():
+		clean_name = "FPS Dedicated Server" if dedicated else "%s's Online Lobby" % SettingsManager.player_name
+	var clean_host_override: String = public_host_override.strip_edges()
+	var clean_ws_url: String = ws_url_override.strip_edges()
+	var pending_max: int = clampi(max_players, 2, 10)
 
-	# For direct ENet or direct WebSocket, bind the local listener immediately.
+	# For direct ENet or direct WebSocket, bind the local listener BEFORE mutating GameState/online metadata.
 	if t_mode == TransportMode.ENET:
-		var err: Error = host_game(port, max_players, dedicated)
+		var err: Error = host_game(port, pending_max, dedicated)
 		if err != OK:
-			_online_pending_host = false
 			return err
-		# Restore online metadata cleared by host_game -> disconnect_game.
+		GameState.max_players = pending_max
 		transport_mode = TransportMode.ENET
 		online_is_public = is_public
-		online_server_name = server_name.strip_edges() if not server_name.strip_edges().is_empty() else ("FPS Dedicated Server" if dedicated else "%s's Online Lobby" % SettingsManager.player_name)
-		online_public_host_override = public_host_override.strip_edges()
-		online_ws_url = ws_url_override.strip_edges()
+		online_server_name = clean_name
+		online_public_host_override = clean_host_override
+		online_ws_url = clean_ws_url
 		_online_pending_host = true
-		_online_pending_max_players = maxi(2, max_players)
+		_online_pending_max_players = pending_max
 		_online_pending_dedicated = dedicated
 		_online_pending_port = port
 		_online_pending_transport = t_mode
+		_update_refuse_new_connections()
 		if not dedicated and online_public_host_override.is_empty():
+			_upnp_req_gen = _online_session_gen
 			_set_online_status("Opening UPnP port UDP %d & registering room..." % port)
 			online_service.start_upnp_mapping(port)
 		else:
@@ -454,16 +473,29 @@ func host_online_game(
 		return OK
 
 	if t_mode == TransportMode.WEBSOCKET:
-		server_ip_hint = online_ws_url if not online_ws_url.is_empty() else "ws://0.0.0.0:%d" % port
-		ws_peer = WebSocketMultiplayerPeer.new()
-		ws_peer.outbound_buffer_size = 262144
-		ws_peer.inbound_buffer_size = 262144
-		var ws_err: Error = ws_peer.create_server(port)
+		var prev_ws: WebSocketMultiplayerPeer = WebSocketMultiplayerPeer.new()
+		prev_ws.outbound_buffer_size = 262144
+		prev_ws.inbound_buffer_size = 262144
+		var ws_err: Error = prev_ws.create_server(port)
 		if ws_err != OK:
-			ws_peer = null
-			_online_pending_host = false
 			connection_failed.emit("Failed to bind WebSocket server on port %d (err %d)" % [port, ws_err])
 			return ws_err
+		ws_peer = prev_ws
+		active_port = port
+		transport_mode = TransportMode.WEBSOCKET
+		online_is_public = is_public
+		online_server_name = clean_name
+		online_public_host_override = clean_host_override
+		online_ws_url = clean_ws_url
+		_online_pending_host = true
+		_online_pending_max_players = pending_max
+		_online_pending_dedicated = dedicated
+		_online_pending_port = port
+		_online_pending_transport = t_mode
+		GameState.max_players = pending_max
+		GameState.is_dedicated_server = dedicated
+		GameState.is_offline_practice = false
+		server_ip_hint = online_ws_url if not online_ws_url.is_empty() else "ws://0.0.0.0:%d" % port
 		multiplayer.multiplayer_peer = ws_peer
 		is_hosting = true
 		is_connected_client = false
@@ -476,6 +508,7 @@ func host_online_game(
 				"ping": 0,
 				"is_bot": false,
 			}
+		_update_refuse_new_connections()
 		players_updated.emit()
 		server_started.emit(port)
 		_set_online_status("Registering WebSocket server online...")
@@ -483,6 +516,17 @@ func host_online_game(
 		return OK
 
 	# Cloud Relay: register room first to receive code + host_token, then open host WS.
+	# Do not mutate GameState until the host relay socket actually opens.
+	active_port = port
+	online_is_public = is_public
+	online_server_name = clean_name
+	online_public_host_override = clean_host_override
+	online_ws_url = clean_ws_url
+	_online_pending_host = true
+	_online_pending_max_players = pending_max
+	_online_pending_dedicated = dedicated
+	_online_pending_port = port
+	_online_pending_transport = t_mode
 	_set_online_status("Creating Cloud Relay room...")
 	_register_current_room_online()
 	return OK
@@ -490,27 +534,30 @@ func host_online_game(
 func _register_current_room_online() -> void:
 	if online_service == null:
 		return
+	var use_pending: bool = _online_pending_host
 	var payload: Dictionary = {
 		"name": online_server_name if not online_server_name.is_empty() else ("%s's Server" % SettingsManager.player_name),
-		"port": _online_pending_port if _online_pending_host else active_port,
-		"transport": transport_to_string(_online_pending_transport if _online_pending_host else transport_mode),
+		"port": _online_pending_port if use_pending else active_port,
+		"transport": transport_to_string(_online_pending_transport if use_pending else transport_mode),
 		"mode": GameState.game_mode,
 		"map": GameState.map_name,
 		"players": players.size(),
-		"max_players": GameState.max_players,
+		"max_players": _online_pending_max_players if use_pending else GameState.max_players,
 		"is_public": online_is_public,
-		"is_dedicated": GameState.is_dedicated_server,
+		"is_dedicated": _online_pending_dedicated if use_pending else GameState.is_dedicated_server,
 		"version": str(ProjectSettings.get_setting("application/config/version", "1.0.0")),
 	}
 	if not online_public_host_override.is_empty():
 		payload["host"] = online_public_host_override
 	if not online_ws_url.is_empty():
 		payload["ws_url"] = online_ws_url
+	_register_req_gen = _online_session_gen
 	online_service.register_room(payload)
 
 func _send_online_heartbeat() -> void:
 	if online_service == null or online_room_code.is_empty() or online_host_token.is_empty():
 		return
+	_heartbeat_req_gen = _online_session_gen
 	online_service.send_heartbeat(online_room_code, online_host_token, {
 		"name": online_server_name,
 		"mode": GameState.game_mode,
@@ -528,6 +575,9 @@ func _on_online_rooms_fetched(rooms: Array, error_msg: String) -> void:
 	online_rooms_updated.emit(rooms, error_msg)
 
 func _on_online_room_resolved(room: Dictionary, error_msg: String) -> void:
+	if _resolve_req_gen != _online_session_gen:
+		return
+	_resolve_req_gen = -1
 	if not error_msg.is_empty() or room.is_empty():
 		_set_online_status(error_msg if not error_msg.is_empty() else "Room not found.")
 		connection_failed.emit(online_status)
@@ -535,6 +585,9 @@ func _on_online_room_resolved(room: Dictionary, error_msg: String) -> void:
 	join_online_room(room)
 
 func _on_online_room_registered(room: Dictionary, host_token: String, error_msg: String) -> void:
+	if _register_req_gen != _online_session_gen:
+		return
+	_register_req_gen = -1
 	if not error_msg.is_empty() or room.is_empty():
 		_online_pending_host = false
 		_set_online_status("Online registration failed: %s" % error_msg)
@@ -542,36 +595,60 @@ func _on_online_room_registered(room: Dictionary, host_token: String, error_msg:
 			connection_failed.emit(online_status)
 		return
 
-	online_room_code = OnlineServiceScript.normalize_room_code(str(room.get("code", "")))
-	online_host_token = host_token
-	online_registered = true
-	_online_heartbeat_timer = 0.0
+	var new_code: String = OnlineServiceScript.normalize_room_code(str(room.get("code", "")))
 	var registered_transport: int = transport_from_string(str(room.get("transport", "enet")))
 	if registered_transport == TransportMode.ENET:
+		online_room_code = new_code
+		online_host_token = host_token
+		online_registered = true
+		_online_heartbeat_timer = 0.0
 		var detected_host: String = str(room.get("host", ""))
 		if not detected_host.is_empty():
 			server_ip_hint = detected_host
 	elif registered_transport == TransportMode.RELAY:
-		online_relay_url = str(room.get("relay_url", ""))
-		if online_relay_url.is_empty() and online_service != null:
-			online_relay_url = OnlineServiceScript.build_relay_url(online_service.get_registry_url(), online_room_code)
-		if not is_hosting:
-			relay_peer = RelayPeerScript.new()
-			var err: Error = relay_peer.connect_as_host(online_relay_url, online_host_token)
-			if err != OK:
-				relay_peer = null
-				_online_pending_host = false
-				online_service.unregister_room(online_room_code, online_host_token)
+		var new_relay_url: String = str(room.get("relay_url", ""))
+		if new_relay_url.is_empty() and online_service != null:
+			new_relay_url = OnlineServiceScript.build_relay_url(online_service.get_registry_url(), new_code)
+		var new_relay: RelayPeerScript = RelayPeerScript.new()
+		var err: Error = new_relay.connect_as_host(new_relay_url, host_token)
+		if err != OK:
+			_online_pending_host = false
+			if online_service != null and is_inside_tree():
+				online_service.unregister_room(new_code, host_token)
+			if not is_hosting:
 				online_room_code = ""
 				online_host_token = ""
 				online_registered = false
 				connection_failed.emit("Failed to open Cloud Relay host socket (err %d)" % err)
-				return
-			multiplayer.multiplayer_peer = relay_peer
-			is_hosting = true
-			is_connected_client = false
-			transport_mode = TransportMode.RELAY
-			server_ip_hint = online_room_code
+			else:
+				_set_online_status("Relay re-registration failed (err %d)" % err)
+			return
+		var was_already_hosting: bool = is_hosting
+		if was_already_hosting and relay_peer != null:
+			if relay_peer.relay_disconnected.is_connected(_on_relay_host_disconnected):
+				relay_peer.relay_disconnected.disconnect(_on_relay_host_disconnected)
+			var old_peer: RelayPeerScript = relay_peer
+			is_hosting = false
+			_peers_in_game_world.clear()
+			multiplayer.multiplayer_peer = null
+			old_peer.close()
+			relay_peer = null
+		new_relay.relay_disconnected.connect(_on_relay_host_disconnected)
+		relay_peer = new_relay
+		online_room_code = new_code
+		online_host_token = host_token
+		online_relay_url = new_relay_url
+		online_registered = true
+		_online_heartbeat_timer = 0.0
+		multiplayer.multiplayer_peer = relay_peer
+		is_hosting = true
+		is_connected_client = false
+		transport_mode = TransportMode.RELAY
+		server_ip_hint = online_room_code
+		if not was_already_hosting:
+			GameState.max_players = _online_pending_max_players
+			GameState.is_dedicated_server = _online_pending_dedicated
+			GameState.is_offline_practice = false
 			players.clear()
 			if not _online_pending_dedicated:
 				players[1] = {
@@ -581,8 +658,25 @@ func _on_online_room_registered(room: Dictionary, host_token: String, error_msg:
 					"ping": 0,
 					"is_bot": false,
 				}
+			_update_refuse_new_connections()
 			players_updated.emit()
 			server_started.emit(0)
+		else:
+			# Previous room expired; drop stale remote human entries so only local host/bots remain.
+			var to_erase: Array[int] = []
+			for pid_v: Variant in players.keys():
+				var pid: int = int(pid_v)
+				if pid != 1 and not bool(players[pid].get("is_bot", false)):
+					to_erase.append(pid)
+			for pid: int in to_erase:
+				players.erase(pid)
+			_update_refuse_new_connections()
+			players_updated.emit()
+	else:
+		online_room_code = new_code
+		online_host_token = host_token
+		online_registered = true
+		_online_heartbeat_timer = 0.0
 
 	_online_pending_host = false
 	var vis: String = "LISTED" if online_is_public else "CODE ONLY"
@@ -590,6 +684,11 @@ func _on_online_room_registered(room: Dictionary, host_token: String, error_msg:
 	online_room_ready.emit(online_room_code, room)
 
 func _on_online_heartbeat_completed(ok: bool, error_msg: String) -> void:
+	if _heartbeat_req_gen != _online_session_gen:
+		return
+	_heartbeat_req_gen = -1
+	if not is_hosting:
+		return
 	if not ok and ("not found" in error_msg.to_lower() or "expired" in error_msg.to_lower()):
 		online_registered = false
 		online_room_code = ""
@@ -597,6 +696,11 @@ func _on_online_heartbeat_completed(ok: bool, error_msg: String) -> void:
 		_online_re_register_cooldown = 2.0
 
 func _on_upnp_completed(ok: bool, external_ip: String, status_msg: String) -> void:
+	if _upnp_req_gen != _online_session_gen:
+		return
+	_upnp_req_gen = -1
+	if not is_hosting:
+		return
 	if ok:
 		if not external_ip.is_empty():
 			server_ip_hint = external_ip
@@ -604,23 +708,34 @@ func _on_upnp_completed(ok: bool, external_ip: String, status_msg: String) -> vo
 	else:
 		_set_online_status(status_msg)
 
+func _on_relay_host_disconnected(reason: String) -> void:
+	if not is_hosting:
+		return
+	var msg: String = reason if not reason.is_empty() else "Cloud Relay connection lost."
+	disconnect_game(false)
+	server_closed.emit(msg)
+
 func disconnect_game(emit_signal_flag: bool = true) -> void:
-	stop_lan_scan()
-	_stop_lan_beacon()
-	if online_service != null:
-		if is_hosting and not online_room_code.is_empty() and not online_host_token.is_empty():
-			online_service.unregister_room(online_room_code, online_host_token)
-		online_service.clear_upnp_mapping()
-	if multiplayer.has_multiplayer_peer():
-		multiplayer.multiplayer_peer.close()
-		multiplayer.multiplayer_peer = null
-	enet_peer = null
-	ws_peer = null
-	relay_peer = null
-	transport_mode = TransportMode.ENET
+	_online_session_gen += 1
+	_register_req_gen = -1
+	_resolve_req_gen = -1
+	_heartbeat_req_gen = -1
+	_upnp_req_gen = -1
+
 	var was_active: bool = is_hosting or is_connected_client
+	var was_hosting: bool = is_hosting
+	var prev_code: String = online_room_code
+	var prev_token: String = online_host_token
+
+	# Clear session flags and peer registries BEFORE closing the multiplayer peer
+	# so synchronous peer_disconnected callbacks never fire RPCs on a closing peer.
 	is_hosting = false
 	is_connected_client = false
+	server_in_game_world = false
+	local_in_game_world = false
+	_peers_in_game_world.clear()
+	players.clear()
+
 	online_room_code = ""
 	online_host_token = ""
 	online_relay_url = ""
@@ -631,11 +746,26 @@ func disconnect_game(emit_signal_flag: bool = true) -> void:
 	_online_heartbeat_timer = 0.0
 	_online_pending_host = false
 	_online_re_register_cooldown = 0.0
+
+	stop_lan_scan()
+	_stop_lan_beacon()
+	if online_service != null:
+		online_service.cancel_pending_requests()
+		if was_hosting and is_inside_tree() and not prev_code.is_empty() and not prev_token.is_empty():
+			online_service.unregister_room(prev_code, prev_token)
+		online_service.clear_upnp_mapping()
+
+	if relay_peer != null and relay_peer.relay_disconnected.is_connected(_on_relay_host_disconnected):
+		relay_peer.relay_disconnected.disconnect(_on_relay_host_disconnected)
+	if multiplayer.has_multiplayer_peer():
+		var peer_to_close: MultiplayerPeer = multiplayer.multiplayer_peer
+		multiplayer.multiplayer_peer = null
+		peer_to_close.close()
+	enet_peer = null
+	ws_peer = null
+	relay_peer = null
+	transport_mode = TransportMode.ENET
 	_set_online_status("")
-	_peers_in_game_world.clear()
-	server_in_game_world = false
-	local_in_game_world = false
-	players.clear()
 	if emit_signal_flag and was_active:
 		server_closed.emit("Disconnected")
 
@@ -707,28 +837,41 @@ func _prune_and_emit_servers() -> void:
 	servers_discovered.emit(list)
 
 func _on_peer_connected(id: int) -> void:
-	if is_hosting:
+	if is_hosting and id > 1:
+		if _human_player_count() >= GameState.max_players:
+			if multiplayer.has_multiplayer_peer():
+				multiplayer.multiplayer_peer.disconnect_peer(id)
+			return
 		peer_connected.emit(id)
-		# Wait for client to register name; send config right away
-		_rpc_sync_config.rpc_id(id, GameState.get_config_dict())
+		if _can_rpc():
+			_rpc_sync_config.rpc_id(id, GameState.get_config_dict())
 
 func _on_peer_disconnected(id: int) -> void:
 	_peers_in_game_world.erase(id)
 	if players.has(id):
 		players.erase(id)
+		_update_refuse_new_connections()
 		players_updated.emit()
-		if is_hosting:
+		if is_hosting and _can_rpc():
 			_rpc_sync_players.rpc(players)
 	peer_disconnected.emit(id)
 
 func _on_connected_to_server() -> void:
 	is_connected_client = true
-	_rpc_register_player.rpc_id(1, SettingsManager.player_name)
+	if _can_rpc():
+		_rpc_register_player.rpc_id(1, SettingsManager.player_name)
 	connected_to_server.emit()
 
 func _on_connection_failed() -> void:
+	var reason: String = "Connection failed. Check IP, port, and firewall."
+	if relay_peer != null:
+		var close_reason: String = relay_peer.get_close_reason()
+		if not close_reason.is_empty():
+			reason = "Cloud Relay connection failed: %s" % close_reason
+		else:
+			reason = "Cloud Relay connection failed. Room may have expired or closed."
 	disconnect_game(false)
-	connection_failed.emit("Connection failed. Check IP, port, and firewall.")
+	connection_failed.emit(reason)
 
 func _on_server_disconnected() -> void:
 	var reason: String = "Host closed the server."
@@ -756,7 +899,7 @@ func _sanitize_name(raw: String) -> String:
 		return "Player"
 	return cleaned
 
-func add_bot(team: int = -1) -> int:
+func add_bot(team: int = -1, sync_now: bool = true) -> int:
 	if not is_hosting:
 		return -1
 	var bid: int = _next_bot_id
@@ -771,12 +914,13 @@ func add_bot(team: int = -1) -> int:
 		"ping": 0,
 		"is_bot": true,
 	}
-	players_updated.emit()
-	if is_network_active():
-		_rpc_sync_players.rpc(players)
+	if sync_now:
+		players_updated.emit()
+		if _can_rpc():
+			_rpc_sync_players.rpc(players)
 	return bid
 
-func remove_bots() -> void:
+func remove_bots(sync_now: bool = true) -> void:
 	if not is_hosting:
 		return
 	var to_erase: Array[int] = []
@@ -785,20 +929,30 @@ func remove_bots() -> void:
 			to_erase.append(pid)
 	for pid: int in to_erase:
 		players.erase(pid)
-	if not to_erase.is_empty():
+	if sync_now and not to_erase.is_empty():
 		players_updated.emit()
-		if is_network_active():
+		if _can_rpc():
 			_rpc_sync_players.rpc(players)
 
 func fill_bot_slots() -> void:
 	if not is_hosting:
 		return
-	remove_bots()
-	if not GameState.fill_with_bots:
-		return
-	var target: int = GameState.max_players
-	while players.size() < target:
-		add_bot()
+	var had_bots: bool = false
+	for pid: int in players.keys():
+		if bool(players[pid].get("is_bot", false)):
+			had_bots = true
+			break
+	remove_bots(false)
+	var added_any: bool = false
+	if GameState.fill_with_bots:
+		var target: int = GameState.max_players
+		while players.size() < target:
+			add_bot(-1, false)
+			added_any = true
+	if had_bots or added_any:
+		players_updated.emit()
+		if _can_rpc():
+			_rpc_sync_players.rpc(players)
 
 func get_player_name(pid: int) -> String:
 	if players.has(pid):
@@ -826,8 +980,9 @@ func toggle_local_ready() -> void:
 		if players.has(1):
 			players[1]["ready"] = not bool(players[1]["ready"])
 			players_updated.emit()
-			_rpc_sync_players.rpc(players)
-	elif is_connected_client:
+			if _can_rpc():
+				_rpc_sync_players.rpc(players)
+	elif is_connected_client and _can_rpc():
 		_rpc_toggle_ready.rpc_id(1)
 
 func send_chat(text: String) -> void:
@@ -837,8 +992,11 @@ func send_chat(text: String) -> void:
 	if is_hosting:
 		var pname: String = get_player_name(1) if players.has(1) else "Server"
 		var pteam: int = get_player_team(1)
-		_rpc_chat_broadcast.rpc(pname, msg, pteam)
-	elif is_connected_client:
+		if _can_rpc():
+			_rpc_chat_broadcast.rpc(pname, msg, pteam)
+		else:
+			chat_message_received.emit(pname, msg, pteam)
+	elif is_connected_client and _can_rpc():
 		_rpc_chat_submit.rpc_id(1, msg)
 	else:
 		chat_message_received.emit(SettingsManager.player_name, msg, GameEnums.Team.ATTACKERS)
@@ -847,8 +1005,9 @@ func update_match_config(cfg: Dictionary) -> void:
 	if not is_hosting:
 		return
 	GameState.apply_config_dict(cfg)
+	_update_refuse_new_connections()
 	match_config_updated.emit()
-	if is_network_active():
+	if _can_rpc():
 		_rpc_sync_config.rpc(GameState.get_config_dict())
 
 func host_start_match() -> void:
@@ -866,28 +1025,35 @@ func host_start_match() -> void:
 				players[pid]["team"] = _pick_balanced_team()
 	_peers_in_game_world.clear()
 	server_in_game_world = false
-	if is_network_active():
+	if _can_rpc():
 		_rpc_server_game_world_state.rpc(false)
-	_rpc_sync_config.rpc(GameState.get_config_dict())
-	_rpc_sync_players.rpc(players)
-	_rpc_start_match.rpc()
+		_rpc_sync_config.rpc(GameState.get_config_dict())
+		_rpc_sync_players.rpc(players)
+		_rpc_start_match.rpc()
+	else:
+		match_start_requested.emit()
+		GameState.go_to_scene("res://scenes/game_world.tscn")
 
 func host_return_to_lobby() -> void:
 	if not is_hosting:
 		return
 	_peers_in_game_world.clear()
 	server_in_game_world = false
-	if is_network_active():
+	if _can_rpc():
 		_rpc_server_game_world_state.rpc(false)
-	_rpc_return_to_lobby.rpc()
+		_rpc_return_to_lobby.rpc()
+	else:
+		local_in_game_world = false
+		return_to_lobby_requested.emit()
+		GameState.go_to_scene("res://scenes/lobby.tscn")
 
 func notify_game_world_ready() -> void:
 	local_in_game_world = true
 	if is_hosting:
 		server_in_game_world = true
-		if is_network_active():
+		if _can_rpc():
 			_rpc_server_game_world_state.rpc(true)
-	elif is_connected_client and multiplayer.has_multiplayer_peer():
+	elif is_connected_client and _can_rpc():
 		_rpc_client_game_world_ready.rpc_id(1)
 
 func notify_game_world_exiting() -> void:
@@ -895,9 +1061,9 @@ func notify_game_world_exiting() -> void:
 	if is_hosting:
 		server_in_game_world = false
 		_peers_in_game_world.clear()
-		if is_network_active():
+		if _can_rpc():
 			_rpc_server_game_world_state.rpc(false)
-	elif is_connected_client and multiplayer.has_multiplayer_peer():
+	elif is_connected_client and _can_rpc():
 		_rpc_client_game_world_left.rpc_id(1)
 
 func get_game_world_peers() -> Array[int]:
@@ -921,7 +1087,8 @@ func _apply_team_change(pid: int, new_team: int) -> void:
 		return
 	players[pid]["team"] = new_team
 	players_updated.emit()
-	_rpc_sync_players.rpc(players)
+	if _can_rpc():
+		_rpc_sync_players.rpc(players)
 
 func _poll_enet_stats() -> void:
 	if not is_network_active():
@@ -960,11 +1127,12 @@ func _poll_enet_stats() -> void:
 				players[pid]["loss"] = clampf((loss_raw / 65536.0) * 100.0, 0.0, 100.0)
 
 func _broadcast_pings() -> void:
+	if not _can_rpc():
+		return
 	var ping_map: Dictionary = {}
 	for pid: int in players.keys():
 		ping_map[pid] = int(players[pid].get("ping", 0))
-	if is_network_active():
-		_rpc_sync_pings.rpc(ping_map)
+	_rpc_sync_pings.rpc(ping_map)
 
 # === RPCs ===
 
@@ -973,6 +1141,12 @@ func _rpc_register_player(raw_name: String) -> void:
 	if not is_hosting:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 1:
+		return
+	if not players.has(sender) and _human_player_count() >= GameState.max_players:
+		if multiplayer.has_multiplayer_peer():
+			multiplayer.multiplayer_peer.disconnect_peer(sender)
+		return
 	players[sender] = {
 		"name": _sanitize_name(raw_name),
 		"team": _pick_balanced_team(),
@@ -980,9 +1154,11 @@ func _rpc_register_player(raw_name: String) -> void:
 		"ping": 0,
 		"is_bot": false,
 	}
+	_update_refuse_new_connections()
 	players_updated.emit()
-	_rpc_sync_players.rpc(players)
-	_rpc_chat_broadcast.rpc("SYSTEM", "%s joined the lobby." % players[sender]["name"], GameEnums.Team.NONE)
+	if _can_rpc():
+		_rpc_sync_players.rpc(players)
+		_rpc_chat_broadcast.rpc("SYSTEM", "%s joined the lobby." % players[sender]["name"], GameEnums.Team.NONE)
 
 @rpc("authority", "reliable")
 func _rpc_sync_players(new_players: Dictionary) -> void:
@@ -999,6 +1175,8 @@ func _rpc_request_team(team: int) -> void:
 	if not is_hosting:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 1:
+		return
 	_apply_team_change(sender, team)
 
 @rpc("any_peer", "reliable")
@@ -1006,20 +1184,26 @@ func _rpc_toggle_ready() -> void:
 	if not is_hosting:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 1:
+		return
 	if players.has(sender):
 		players[sender]["ready"] = not bool(players[sender]["ready"])
 		players_updated.emit()
-		_rpc_sync_players.rpc(players)
+		if _can_rpc():
+			_rpc_sync_players.rpc(players)
 
 @rpc("any_peer", "reliable")
 func _rpc_chat_submit(raw_msg: String) -> void:
 	if not is_hosting:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 1:
+		return
 	var msg: String = raw_msg.strip_edges().substr(0, 140)
 	if msg.is_empty():
 		return
-	_rpc_chat_broadcast.rpc(get_player_name(sender), msg, get_player_team(sender))
+	if _can_rpc():
+		_rpc_chat_broadcast.rpc(get_player_name(sender), msg, get_player_team(sender))
 
 @rpc("authority", "call_local", "reliable")
 func _rpc_chat_broadcast(sender_name: String, text: String, team: int) -> void:
@@ -1043,8 +1227,10 @@ func _rpc_client_game_world_ready() -> void:
 	if not is_hosting:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 1:
+		return
 	_peers_in_game_world[sender] = true
-	if server_in_game_world:
+	if server_in_game_world and _can_rpc():
 		_rpc_server_game_world_state.rpc_id(sender, true)
 	peer_game_world_ready.emit(sender)
 
@@ -1053,6 +1239,8 @@ func _rpc_client_game_world_left() -> void:
 	if not is_hosting:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 1:
+		return
 	_peers_in_game_world.erase(sender)
 
 @rpc("authority", "reliable")
@@ -1064,6 +1252,8 @@ func _rpc_ping(client_msec: int) -> void:
 	if not is_hosting:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 1 or not _can_rpc():
+		return
 	_rpc_pong.rpc_id(sender, client_msec)
 
 @rpc("authority", "unreliable", "call_remote", 3)
@@ -1071,13 +1261,16 @@ func _rpc_pong(client_msec: int) -> void:
 	var rtt: int = clampi(Time.get_ticks_msec() - client_msec, 0, 2000)
 	if diagnostics.ping_ms <= 0:
 		diagnostics.ping_ms = rtt
-	_rpc_report_ping.rpc_id(1, rtt)
+	if _can_rpc():
+		_rpc_report_ping.rpc_id(1, rtt)
 
 @rpc("any_peer", "unreliable", "call_remote", 3)
 func _rpc_report_ping(rtt_ms: int) -> void:
 	if not is_hosting:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 1:
+		return
 	if players.has(sender) and int(players[sender].get("ping", 0)) <= 0:
 		players[sender]["ping"] = clampi(rtt_ms, 0, 2000)
 

@@ -711,6 +711,8 @@ func _start_death_fall(impulse_dir: Vector3, move_vel: Vector3, impulse_strength
 	_death_active = true
 
 	# Relaxed, restrained slump poses (no splayed arms or exaggerated flail)
+	if not is_inside_tree():
+		return
 	var falling_backward: bool = _death_fall_dir.z >= -0.2
 	_death_limbs_tween = create_tween().set_parallel(true)
 	if falling_backward:

@@ -5,13 +5,14 @@ export interface Env {
   RELAY_ROOM: DurableObjectNamespace<RelayRoomDO>;
   ROOM_TTL_MS?: string;
   MAX_PUBLIC_ROOMS?: string;
+  MAX_TOTAL_ROOMS?: string;
   MAX_RELAY_PEERS?: string;
   MAX_PACKET_BYTES?: string;
 }
 
 type TransportKind = "enet" | "ws" | "relay";
 
-interface RoomRow {
+type RoomRow = {
   code: string;
   name: string;
   host: string;
@@ -28,12 +29,13 @@ interface RoomRow {
   host_token: string;
   created_at: number;
   updated_at: number;
-}
+};
 
 interface WsAttachment {
   role: "host" | "client";
   peerId: number;
   token?: string;
+  handled?: boolean;
 }
 
 // Binary relay frame opcodes (must match networking/ws_relay_peer.gd).
@@ -195,16 +197,20 @@ export default {
       verifyUrl.searchParams.set("role", role);
       if (token) verifyUrl.searchParams.set("token", token);
       const verifyRes = await dirStub.fetch(verifyUrl.toString());
+      const verifyData = (await verifyRes.json().catch(() => null)) as Record<string, unknown> | null;
       if (!verifyRes.ok) {
-        const errData = await verifyRes.json().catch(() => ({ error: "Room unavailable" }));
-        return jsonResponse(errData, verifyRes.status);
+        return jsonResponse(verifyData ?? { error: "Room unavailable" }, verifyRes.status);
       }
 
+      const maxPlayers = clampInt(verifyData?.max_players, 2, 10, 10);
+      const isDedicated = verifyData?.is_dedicated === true ? "1" : "0";
       const relayStub = env.RELAY_ROOM.get(env.RELAY_ROOM.idFromName(code));
       const relayReqHeaders = new Headers(request.headers);
       relayReqHeaders.set("X-Relay-Role", role === "host" ? "host" : "client");
       relayReqHeaders.set("X-Relay-Token", token);
       relayReqHeaders.set("X-Room-Code", code);
+      relayReqHeaders.set("X-Max-Players", String(maxPlayers));
+      relayReqHeaders.set("X-Is-Dedicated", isDedicated);
       return relayStub.fetch(
         new Request(request.url, {
           method: "GET",
@@ -220,11 +226,13 @@ export default {
 export class LobbyDirectoryDO extends DurableObject<Env> {
   private readonly roomTtlMs: number;
   private readonly maxPublicRooms: number;
+  private readonly maxTotalRooms: number;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.roomTtlMs = clampInt(env.ROOM_TTL_MS, 10_000, 300_000, 45_000);
     this.maxPublicRooms = clampInt(env.MAX_PUBLIC_ROOMS, 10, 1000, 200);
+    this.maxTotalRooms = clampInt(env.MAX_TOTAL_ROOMS, this.maxPublicRooms, 5000, 1000);
 
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS rooms (
@@ -269,6 +277,15 @@ export class LobbyDirectoryDO extends DurableObject<Env> {
     throw new Error("Failed to allocate unique room code");
   }
 
+  private async closeRelayRoom(code: string): Promise<void> {
+    try {
+      const relayStub = this.env.RELAY_ROOM.get(this.env.RELAY_ROOM.idFromName(code));
+      await relayStub.fetch("https://internal/internal/close", { method: "POST" });
+    } catch {
+      // Best-effort relay shutdown; room row is already deleted.
+    }
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -294,7 +311,12 @@ export class LobbyDirectoryDO extends DurableObject<Env> {
           return jsonResponse({ error: "Invalid host token" }, 403);
         }
       }
-      return jsonResponse({ ok: true, code: room.code, max_players: room.max_players });
+      return jsonResponse({
+        ok: true,
+        code: room.code,
+        max_players: room.max_players,
+        is_dedicated: room.is_dedicated === 1,
+      });
     }
 
     // GET /api/rooms — list active public rooms.
@@ -317,12 +339,16 @@ export class LobbyDirectoryDO extends DurableObject<Env> {
 
     // POST /api/rooms — create a room and issue a 6-char join code + host_token.
     if (path === "/api/rooms" && request.method === "POST") {
-      let body: Record<string, unknown>;
+      let rawBody: unknown;
       try {
-        body = (await request.json()) as Record<string, unknown>;
+        rawBody = await request.json();
       } catch {
         return jsonResponse({ error: "Invalid JSON body" }, 400);
       }
+      if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+        return jsonResponse({ error: "JSON body must be an object" }, 400);
+      }
+      const body = rawBody as Record<string, unknown>;
 
       const transport = normalizeTransport(body.transport);
       const clientIp = cleanString(request.headers.get("X-Client-IP"), 64);
@@ -336,6 +362,14 @@ export class LobbyDirectoryDO extends DurableObject<Env> {
       }
       if (transport === "ws" && !wsUrl.startsWith("ws://") && !wsUrl.startsWith("wss://")) {
         return jsonResponse({ error: "ws_url must start with ws:// or wss://" }, 400);
+      }
+
+      const countRows = this.ctx.storage.sql
+        .exec<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM rooms")
+        .toArray();
+      const totalRooms = countRows.length > 0 ? Number(countRows[0].cnt) : 0;
+      if (totalRooms >= this.maxTotalRooms) {
+        return jsonResponse({ error: "Lobby directory is full, please try again later" }, 503);
       }
 
       const code = this.allocateCode();
@@ -411,6 +445,9 @@ export class LobbyDirectoryDO extends DurableObject<Env> {
         return jsonResponse({ error: "Invalid host token" }, 403);
       }
       this.ctx.storage.sql.exec("DELETE FROM rooms WHERE code = ?", code);
+      if (room.transport === "relay") {
+        await this.closeRelayRoom(code);
+      }
       return jsonResponse({ ok: true, deleted: true });
     }
 
@@ -424,10 +461,18 @@ export class LobbyDirectoryDO extends DurableObject<Env> {
       }
 
       let body: Record<string, unknown> = {};
-      try {
-        body = (await request.json()) as Record<string, unknown>;
-      } catch {
-        // Allow empty heartbeat body if X-Host-Token header is provided.
+      const rawText = await request.text();
+      if (rawText.trim().length > 0) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
+          return jsonResponse({ error: "Invalid JSON body" }, 400);
+        }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return jsonResponse({ error: "JSON body must be an object" }, 400);
+        }
+        body = parsed as Record<string, unknown>;
       }
 
       const token =
@@ -509,20 +554,88 @@ export class RelayRoomDO extends DurableObject<Env> {
     return cur;
   }
 
+  private getAttachment(ws: WebSocket): WsAttachment | null {
+    try {
+      return ws.deserializeAttachment() as WsAttachment | null;
+    } catch {
+      return null;
+    }
+  }
+
+  private markHandled(ws: WebSocket, att: WsAttachment): void {
+    try {
+      ws.serializeAttachment({ ...att, handled: true } satisfies WsAttachment);
+    } catch {
+      // ignore if socket is already finalized
+    }
+  }
+
+  private trySend(ws: WebSocket, data: ArrayBuffer | ArrayBufferView | string): boolean {
+    if (ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      ws.send(data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private closeAllClients(reason: string): void {
+    const closedFrame = new Uint8Array([OP_ROOM_CLOSED]);
+    for (const cws of this.getClientSockets()) {
+      const catt = this.getAttachment(cws);
+      if (catt) {
+        this.markHandled(cws, catt);
+      }
+      this.trySend(cws, closedFrame);
+      try {
+        cws.close(1000, reason);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private closeRoom(reason: string): void {
+    const closedFrame = new Uint8Array([OP_ROOM_CLOSED]);
+    for (const hws of this.ctx.getWebSockets("host")) {
+      const hatt = this.getAttachment(hws);
+      if (hatt) {
+        this.markHandled(hws, hatt);
+      }
+      this.trySend(hws, closedFrame);
+      try {
+        hws.close(1000, reason);
+      } catch {
+        // ignore
+      }
+    }
+    this.closeAllClients(reason);
+  }
+
   private getHostSocket(): WebSocket | null {
     for (const ws of this.ctx.getWebSockets("host")) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      const att = this.getAttachment(ws);
+      if (att?.handled) continue;
       return ws;
     }
     return null;
   }
 
   private getClientSockets(): WebSocket[] {
-    return this.ctx.getWebSockets("client");
+    return this.ctx.getWebSockets("client").filter((ws) => {
+      if (ws.readyState !== WebSocket.OPEN) return false;
+      const att = this.getAttachment(ws);
+      return !att?.handled;
+    });
   }
 
   private findClientByPeerId(peerId: number): WebSocket | null {
     for (const ws of this.getClientSockets()) {
-      const att = ws.deserializeAttachment() as WsAttachment | null;
+      const att = this.getAttachment(ws);
       if (att && att.peerId === peerId) {
         return ws;
       }
@@ -531,38 +644,69 @@ export class RelayRoomDO extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/internal/close" && request.method === "POST") {
+      this.closeRoom("Room closed");
+      return jsonResponse({ ok: true });
+    }
+
     const role = request.headers.get("X-Relay-Role") === "host" ? "host" : "client";
     const pair = new WebSocketPair();
     const clientWs = pair[0];
     const serverWs = pair[1];
 
     if (role === "host") {
-      // Replace any stale host socket gracefully.
-      const existingHost = this.getHostSocket();
-      if (existingHost) {
+      // Replace any stale/existing host sockets without triggering room teardown.
+      for (const existingHost of this.ctx.getWebSockets("host")) {
+        const existingAtt = this.getAttachment(existingHost);
+        if (existingAtt) {
+          this.markHandled(existingHost, existingAtt);
+        }
         try {
           existingHost.close(1000, "Host reconnected");
         } catch {
           // ignore
         }
       }
+      const hostAtt: WsAttachment = { role: "host", peerId: 1 };
       this.ctx.acceptWebSocket(serverWs, ["host"]);
-      serverWs.serializeAttachment({ role: "host", peerId: 1 } satisfies WsAttachment);
-      serverWs.send(buildCtrlFrame(OP_ASSIGN_ID, 1));
+      serverWs.serializeAttachment(hostAtt);
+      if (!this.trySend(serverWs, buildCtrlFrame(OP_ASSIGN_ID, 1))) {
+        this.markHandled(serverWs, hostAtt);
+        try {
+          serverWs.close(1011, "Failed to initialize host socket");
+        } catch {
+          // ignore
+        }
+        return new Response(null, { status: 101, webSocket: clientWs });
+      }
 
       // Notify host about any already-connected clients (if host reconnected).
       for (const cws of this.getClientSockets()) {
-        const att = cws.deserializeAttachment() as WsAttachment | null;
+        const att = this.getAttachment(cws);
         if (att && att.peerId >= 2) {
-          serverWs.send(buildCtrlFrame(OP_PEER_JOINED, att.peerId));
+          if (!this.trySend(serverWs, buildCtrlFrame(OP_PEER_JOINED, att.peerId))) {
+            break;
+          }
         }
       }
       return new Response(null, { status: 101, webSocket: clientWs });
     }
 
     // Client connection.
+    const rawMaxPlayers = request.headers.get("X-Max-Players");
+    const isDedicated = request.headers.get("X-Is-Dedicated") === "1";
+    const effectiveMaxClients =
+      rawMaxPlayers !== null
+        ? Math.min(
+            this.maxPeers,
+            isDedicated
+              ? clampInt(rawMaxPlayers, 2, 32, this.maxPeers)
+              : Math.max(1, clampInt(rawMaxPlayers, 2, 32, this.maxPeers) - 1),
+          )
+        : this.maxPeers;
     const clients = this.getClientSockets();
-    if (clients.length >= this.maxPeers) {
+    if (clients.length >= effectiveMaxClients) {
       return jsonResponse({ error: "Room is full" }, 403);
     }
     const hostWs = this.getHostSocket();
@@ -571,14 +715,27 @@ export class RelayRoomDO extends DurableObject<Env> {
     }
 
     const peerId = this.nextPeerId();
+    const clientAtt: WsAttachment = { role: "client", peerId };
     this.ctx.acceptWebSocket(serverWs, ["client"]);
-    serverWs.serializeAttachment({ role: "client", peerId } satisfies WsAttachment);
+    serverWs.serializeAttachment(clientAtt);
 
-    serverWs.send(buildCtrlFrame(OP_ASSIGN_ID, peerId));
-    try {
-      hostWs.send(buildCtrlFrame(OP_PEER_JOINED, peerId));
-    } catch {
-      // Host may have just closed.
+    if (!this.trySend(serverWs, buildCtrlFrame(OP_ASSIGN_ID, peerId))) {
+      this.markHandled(serverWs, clientAtt);
+      try {
+        serverWs.close(1011, "Failed to assign peer ID");
+      } catch {
+        // ignore
+      }
+      return new Response(null, { status: 101, webSocket: clientWs });
+    }
+    if (!this.trySend(hostWs, buildCtrlFrame(OP_PEER_JOINED, peerId))) {
+      this.trySend(serverWs, new Uint8Array([OP_ROOM_CLOSED]));
+      this.markHandled(serverWs, clientAtt);
+      try {
+        serverWs.close(1011, "Host unavailable");
+      } catch {
+        // ignore
+      }
     }
 
     return new Response(null, { status: 101, webSocket: clientWs });
@@ -600,12 +757,12 @@ export class RelayRoomDO extends DurableObject<Env> {
       const pong = new Uint8Array(5);
       pong[0] = OP_PONG;
       pong.set(new Uint8Array(message, 1, 4), 1);
-      ws.send(pong);
+      this.trySend(ws, pong);
       return;
     }
 
-    const att = ws.deserializeAttachment() as WsAttachment | null;
-    if (!att) return;
+    const att = this.getAttachment(ws);
+    if (!att || att.handled) return;
 
     if (opcode === OP_DISCONNECT_PEER && att.role === "host" && message.byteLength >= 5) {
       const targetId = view.getInt32(1, true);
@@ -632,16 +789,15 @@ export class RelayRoomDO extends DurableObject<Env> {
       out.set(new Uint8Array(message));
       const outView = new DataView(out.buffer);
       outView.setInt32(1, att.peerId, true);
-      try {
-        hostWs.send(out);
-      } catch {
-        // ignore
-      }
+      this.trySend(hostWs, out);
       return;
     }
 
     // Host packet routing: target_id == 0 broadcast all, < 0 exclude -target_id, > 1 single peer.
     const targetId = view.getInt32(1, true);
+    if (targetId === 1) {
+      return;
+    }
     const out = new Uint8Array(message.byteLength);
     out.set(new Uint8Array(message));
     const outView = new DataView(out.buffer);
@@ -650,25 +806,17 @@ export class RelayRoomDO extends DurableObject<Env> {
     if (targetId > 1) {
       const targetWs = this.findClientByPeerId(targetId);
       if (targetWs) {
-        try {
-          targetWs.send(out);
-        } catch {
-          // ignore
-        }
+        this.trySend(targetWs, out);
       }
       return;
     }
 
     const excludeId = targetId < 0 ? -targetId : -1;
     for (const cws of this.getClientSockets()) {
-      const catt = cws.deserializeAttachment() as WsAttachment | null;
+      const catt = this.getAttachment(cws);
       if (!catt) continue;
       if (excludeId > 0 && catt.peerId === excludeId) continue;
-      try {
-        cws.send(out);
-      } catch {
-        // ignore
-      }
+      this.trySend(cws, out);
     }
   }
 
@@ -681,30 +829,24 @@ export class RelayRoomDO extends DurableObject<Env> {
   }
 
   private handleSocketGone(ws: WebSocket): void {
-    const att = ws.deserializeAttachment() as WsAttachment | null;
-    if (!att) return;
+    const att = this.getAttachment(ws);
+    if (!att || att.handled) return;
+    this.markHandled(ws, att);
 
     if (att.role === "host") {
-      // Close room for all connected clients when host leaves.
-      const closedFrame = new Uint8Array([OP_ROOM_CLOSED]);
-      for (const cws of this.getClientSockets()) {
-        try {
-          cws.send(closedFrame);
-          cws.close(1000, "Host disconnected");
-        } catch {
-          // ignore
-        }
+      // Ignore stale host sockets if a newer host socket is active.
+      const currentHost = this.getHostSocket();
+      if (currentHost !== null && currentHost !== ws) {
+        return;
       }
+      // Close room for all connected clients when host leaves.
+      this.closeAllClients("Host disconnected");
       return;
     }
 
     const hostWs = this.getHostSocket();
     if (hostWs) {
-      try {
-        hostWs.send(buildCtrlFrame(OP_PEER_LEFT, att.peerId));
-      } catch {
-        // ignore
-      }
+      this.trySend(hostWs, buildCtrlFrame(OP_PEER_LEFT, att.peerId));
     }
   }
 }

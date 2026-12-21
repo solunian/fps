@@ -34,6 +34,8 @@ var _dust_mat_inst: StandardMaterial3D = null
 var _dust_timer: float = 0.0
 var _dust_duration: float = DUST_DURATION
 var _is_player_hit: bool = false
+var _in_pool: bool = false
+var _in_active: bool = false
 var _hit_decal_node: MeshInstance3D = null
 var _hit_decal_mat_inst: StandardMaterial3D = null
 var _hit_age: float = 0.0
@@ -198,28 +200,54 @@ static func _ensure_shared() -> void:
 	_spark_mat.albedo_texture = spark_tex
 	_spark_mat.albedo_color = Color(1.0, 0.92, 0.70, 0.96)
 
+static func clear_pools() -> void:
+	_decal_pool.clear()
+	_hit_pool.clear()
+	_active_decals.clear()
+
+static func _remove_active_decal(target: ImpactFX) -> void:
+	for i: int in range(_active_decals.size() - 1, -1, -1):
+		var r: WeakRef = _active_decals[i]
+		var obj: Object = r.get_ref() if r != null else null
+		if obj == null or not is_instance_valid(obj) or obj == target:
+			_active_decals.remove_at(i)
+
 static func _acquire_wall_fx(parent: Node) -> ImpactFX:
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return null
 	# First reuse an expired/inactive pooled node belonging to this parent
 	while not _decal_pool.is_empty():
-		var cand: ImpactFX = _decal_pool.pop_back() as ImpactFX
-		if cand == null or not is_instance_valid(cand) or not cand.is_inside_tree():
+		var cand_v: Variant = _decal_pool.pop_back()
+		if not is_instance_valid(cand_v):
+			continue
+		var cand: ImpactFX = cand_v as ImpactFX
+		if cand == null or not cand.is_inside_tree() or not cand._in_pool:
 			continue
 		if cand.get_parent() != parent:
+			cand._in_pool = false
 			cand.queue_free()
 			continue
+		cand._in_pool = false
 		cand.visible = true
 		cand.set_process(true)
 		return cand
 	# If at decal cap, recycle the oldest active decal directly (zero node churn!)
 	while _active_decals.size() >= MAX_WORLD_DECALS:
 		var old_ref: WeakRef = _active_decals.pop_front() as WeakRef
-		var old_node: ImpactFX = old_ref.get_ref() as ImpactFX
-		if old_node != null and is_instance_valid(old_node) and old_node.is_inside_tree() and old_node.get_parent() == parent:
+		var old_obj: Object = old_ref.get_ref() if old_ref != null else null
+		if old_obj == null or not is_instance_valid(old_obj):
+			continue
+		var old_node: ImpactFX = old_obj as ImpactFX
+		if old_node == null:
+			continue
+		old_node._in_active = false
+		if old_node._in_pool:
+			continue
+		if old_node.is_inside_tree() and old_node.get_parent() == parent:
 			old_node.visible = true
 			old_node.set_process(true)
 			return old_node
-		if old_node != null and is_instance_valid(old_node):
-			old_node.queue_free()
+		old_node.queue_free()
 	var node: ImpactFX = ImpactFX.new()
 	node._is_player_hit = false
 	var mi: MeshInstance3D = MeshInstance3D.new()
@@ -253,13 +281,20 @@ static func _acquire_wall_fx(parent: Node) -> ImpactFX:
 	return node
 
 static func _acquire_hit_fx(parent: Node) -> ImpactFX:
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return null
 	while not _hit_pool.is_empty():
-		var cand: ImpactFX = _hit_pool.pop_back() as ImpactFX
-		if cand == null or not is_instance_valid(cand) or not cand.is_inside_tree():
+		var cand_v: Variant = _hit_pool.pop_back()
+		if not is_instance_valid(cand_v):
+			continue
+		var cand: ImpactFX = cand_v as ImpactFX
+		if cand == null or not cand.is_inside_tree() or not cand._in_pool:
 			continue
 		if cand.get_parent() != parent:
+			cand._in_pool = false
 			cand.queue_free()
 			continue
+		cand._in_pool = false
 		cand.visible = true
 		cand.set_process(true)
 		return cand
@@ -277,15 +312,22 @@ static func _acquire_hit_fx(parent: Node) -> ImpactFX:
 	return node
 
 func _recycle() -> void:
+	if _in_pool:
+		return
 	visible = false
 	set_process(false)
 	if _is_player_hit:
 		if _hit_pool.size() < MAX_HIT_POOL and is_inside_tree():
+			_in_pool = true
 			_hit_pool.append(self)
 		else:
 			queue_free()
 	else:
+		if _in_active:
+			_in_active = false
+			_remove_active_decal(self)
 		if _decal_pool.size() < MAX_WORLD_DECALS and is_inside_tree():
+			_in_pool = true
 			_decal_pool.append(self)
 		else:
 			queue_free()
@@ -293,12 +335,16 @@ func _recycle() -> void:
 static func spawn_decal(parent: Node, hit_pos: Vector3, hit_normal: Vector3, is_player: bool = false) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
 	_ensure_shared()
 
 	var nrm: Vector3 = hit_normal.normalized() if hit_normal.length_squared() > 0.0001 else Vector3.UP
 	var up: Vector3 = Vector3.UP if absf(nrm.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
 	if is_player:
 		var hnode: ImpactFX = _acquire_hit_fx(parent)
+		if hnode == null:
+			return
 		hnode.global_position = hit_pos + nrm * 0.013
 		hnode.look_at(hnode.global_position - nrm, up)
 		hnode._lifetime = HIT_DURATION
@@ -310,6 +356,8 @@ static func spawn_decal(parent: Node, hit_pos: Vector3, hit_normal: Vector3, is_
 		return
 
 	var node: ImpactFX = _acquire_wall_fx(parent)
+	if node == null:
+		return
 	node.global_position = hit_pos + nrm * 0.013
 	# QuadMesh front face is +Z, and look_at aligns -Z toward target -> point -Z into the surface so +Z faces outward!
 	node.look_at(node.global_position - nrm, up)
@@ -319,7 +367,9 @@ static func spawn_decal(parent: Node, hit_pos: Vector3, hit_normal: Vector3, is_
 		node._decal_node.rotation.z = randf() * TAU
 		var sc: float = randf_range(0.88, 1.16)
 		node._decal_node.scale = Vector3(sc, sc, 1.0)
-	_active_decals.append(weakref(node))
+	if not node._in_active:
+		node._in_active = true
+		_active_decals.append(weakref(node))
 
 	if node._dust_node != null:
 		node._dust_node.visible = true

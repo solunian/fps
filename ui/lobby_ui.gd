@@ -15,6 +15,7 @@ var _short_cb: CheckBox
 var _ot_cb: CheckBox
 var _start_btn: Button
 var _copy_btn: Button
+var _starting_match: bool = false
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -24,18 +25,44 @@ func _ready() -> void:
 	NetworkManager.players_updated.connect(_refresh_players)
 	NetworkManager.chat_message_received.connect(_on_chat)
 	NetworkManager.match_config_updated.connect(_sync_controls_from_state)
-	NetworkManager.online_room_ready.connect(func(_code: String, _room: Dictionary) -> void:
-		_refresh_address_display()
-	)
-	NetworkManager.online_status_changed.connect(func(_status: String) -> void:
-		_refresh_address_display()
-	)
-	NetworkManager.server_closed.connect(func(_r: String) -> void:
-		GameState.go_to_scene("res://scenes/main.tscn")
-	)
+	NetworkManager.online_room_ready.connect(_on_online_room_ready)
+	NetworkManager.online_status_changed.connect(_on_online_status_changed)
+	NetworkManager.server_closed.connect(_on_server_closed)
 	_refresh_players()
 	_sync_controls_from_state()
 	_refresh_address_display()
+
+func _exit_tree() -> void:
+	if NetworkManager != null:
+		if NetworkManager.players_updated.is_connected(_refresh_players):
+			NetworkManager.players_updated.disconnect(_refresh_players)
+		if NetworkManager.chat_message_received.is_connected(_on_chat):
+			NetworkManager.chat_message_received.disconnect(_on_chat)
+		if NetworkManager.match_config_updated.is_connected(_sync_controls_from_state):
+			NetworkManager.match_config_updated.disconnect(_sync_controls_from_state)
+		if NetworkManager.online_room_ready.is_connected(_on_online_room_ready):
+			NetworkManager.online_room_ready.disconnect(_on_online_room_ready)
+		if NetworkManager.online_status_changed.is_connected(_on_online_status_changed):
+			NetworkManager.online_status_changed.disconnect(_on_online_status_changed)
+		if NetworkManager.server_closed.is_connected(_on_server_closed):
+			NetworkManager.server_closed.disconnect(_on_server_closed)
+
+func _on_online_room_ready(_code: String, _room: Dictionary) -> void:
+	_refresh_address_display()
+
+func _on_online_status_changed(_status: String) -> void:
+	_refresh_address_display()
+
+func _on_server_closed(_reason: String) -> void:
+	GameState.go_to_scene("res://scenes/main.tscn")
+
+func _on_start_match_pressed() -> void:
+	if _starting_match or not NetworkManager.is_hosting:
+		return
+	_starting_match = true
+	if _start_btn != null:
+		_start_btn.disabled = true
+	NetworkManager.host_start_match()
 
 func _team_button(text: String, tint: Color, min_h: int = 34) -> Button:
 	var b: Button = Button.new()
@@ -315,7 +342,7 @@ void fragment() {
 	r_vb.add_child(pre_start_pad)
 
 	_start_btn = UITheme.make_button("START MATCH" if is_host else "WAITING FOR HOST", true, 44, UITheme.FontRole.HEADING_BOLD, 2)
-	_start_btn.pressed.connect(func() -> void: NetworkManager.host_start_match())
+	_start_btn.pressed.connect(_on_start_match_pressed)
 	r_vb.add_child(_start_btn)
 
 	var mid_pad: Control = Control.new()
@@ -403,10 +430,10 @@ func _sync_controls_from_state() -> void:
 	for i: int in range(_maxp_opt.item_count):
 		if _maxp_opt.get_item_id(i) == GameState.max_players:
 			_maxp_opt.select(i)
-	_bot_cb.button_pressed = GameState.fill_with_bots
+	_bot_cb.set_pressed_no_signal(GameState.fill_with_bots)
 	_diff_opt.select(GameState.bot_difficulty)
-	_short_cb.button_pressed = GameState.short_match
-	_ot_cb.button_pressed = GameState.overtime_enabled
+	_short_cb.set_pressed_no_signal(GameState.short_match)
+	_ot_cb.set_pressed_no_signal(GameState.overtime_enabled)
 	_refresh_address_display()
 	_refresh_players()
 
@@ -495,4 +522,9 @@ func _on_chat(sender: String, text: String, team: int) -> void:
 	if _chat_log == null:
 		return
 	var col: Color = GameEnums.team_color(team)
-	_chat_log.append_text("[color=#%s][b]%s:[/b][/color] %s\n" % [col.to_html(false), sender, text])
+	_chat_log.push_color(col)
+	_chat_log.push_bold()
+	_chat_log.add_text("%s:" % sender)
+	_chat_log.pop()
+	_chat_log.pop()
+	_chat_log.add_text(" %s\n" % text)

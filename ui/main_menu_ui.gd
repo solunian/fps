@@ -154,6 +154,7 @@ var _online_public_cb: CheckBox = null
 var _online_status_lbl: Label = null
 var _online_server_list: VBoxContainer = null
 var _waiting_for_online_host: bool = false
+var _is_dedicated_boot: bool = false
 var _ip_edit: LineEdit = null
 var _port_edit: LineEdit = null
 var _status_lbl: Label = null
@@ -311,6 +312,23 @@ func _ready() -> void:
 	NetworkManager.online_room_ready.connect(_on_online_room_ready)
 	SettingsManager.settings_changed.connect(_on_settings_changed)
 
+func _exit_tree() -> void:
+	if NetworkManager != null:
+		if NetworkManager.connected_to_server.is_connected(_on_connected):
+			NetworkManager.connected_to_server.disconnect(_on_connected)
+		if NetworkManager.connection_failed.is_connected(_on_conn_failed):
+			NetworkManager.connection_failed.disconnect(_on_conn_failed)
+		if NetworkManager.servers_discovered.is_connected(_on_servers_found):
+			NetworkManager.servers_discovered.disconnect(_on_servers_found)
+		if NetworkManager.online_rooms_updated.is_connected(_on_online_rooms_updated):
+			NetworkManager.online_rooms_updated.disconnect(_on_online_rooms_updated)
+		if NetworkManager.online_status_changed.is_connected(_on_online_status_changed):
+			NetworkManager.online_status_changed.disconnect(_on_online_status_changed)
+		if NetworkManager.online_room_ready.is_connected(_on_online_room_ready):
+			NetworkManager.online_room_ready.disconnect(_on_online_room_ready)
+	if SettingsManager != null and SettingsManager.settings_changed.is_connected(_on_settings_changed):
+		SettingsManager.settings_changed.disconnect(_on_settings_changed)
+
 func _on_settings_changed() -> void:
 	var uname: String = SettingsManager.player_name.to_upper()
 	if _name_badge != null:
@@ -364,12 +382,23 @@ func _boot_dedicated_server(args: PackedStringArray) -> void:
 		NetworkManager.online_service.registry_url_override = OnlineServiceScript.normalize_registry_url(registry_url)
 	var err: Error = OK
 	if use_online:
+		if t_mode == NetworkManager.TransportMode.RELAY:
+			_is_dedicated_boot = true
+			_waiting_for_online_host = true
+			if not NetworkManager.online_room_ready.is_connected(_on_online_room_ready):
+				NetworkManager.online_room_ready.connect(_on_online_room_ready)
+			if not NetworkManager.connection_failed.is_connected(_on_conn_failed):
+				NetworkManager.connection_failed.connect(_on_conn_failed)
 		err = NetworkManager.host_online_game(t_mode, port, max_p, is_public, true, srv_name, public_host, ws_url)
 		if err != OK:
+			_waiting_for_online_host = false
+			_is_dedicated_boot = false
 			push_error("Online dedicated server failed to start (err=%d)" % err)
 			get_tree().quit(1)
 			return
 		print("FPS Online Dedicated Server starting (%s, %s, %s, max=%d)" % [NetworkManager.transport_name(t_mode), GameEnums.mode_name(GameState.game_mode), GameState.map_name, max_p])
+		if t_mode == NetworkManager.TransportMode.RELAY:
+			return
 	else:
 		err = NetworkManager.host_game(port, max_p, true)
 		if err != OK:
@@ -386,31 +415,39 @@ func _launch_mode(mode_id: int) -> void:
 			GameState.apply_mode_defaults(GameEnums.GameModeType.QUICK_PLAY)
 			GameState.fill_with_bots = true
 			GameState.max_players = 4
-			NetworkManager.host_game(GameEnums.DEFAULT_PORT, 4, false)
-			NetworkManager.fill_bot_slots()
-			GameState.go_to_scene("res://scenes/game_world.tscn")
+			var err: Error = NetworkManager.host_game(GameEnums.DEFAULT_PORT, 4, false)
+			if err == OK:
+				NetworkManager.fill_bot_slots()
+				GameState.go_to_scene("res://scenes/game_world.tscn")
+			elif _status_lbl != null:
+				_status_lbl.text = "Could not host on port %d" % GameEnums.DEFAULT_PORT
 		GameEnums.GameModeType.SKIRMISH:
 			GameState.apply_mode_defaults(GameEnums.GameModeType.SKIRMISH)
 			GameState.fill_with_bots = true
 			GameState.max_players = 4
-			NetworkManager.host_game(GameEnums.DEFAULT_PORT, 4, false)
-			NetworkManager.fill_bot_slots()
-			GameState.go_to_scene("res://scenes/game_world.tscn")
+			var err: Error = NetworkManager.host_game(GameEnums.DEFAULT_PORT, 4, false)
+			if err == OK:
+				NetworkManager.fill_bot_slots()
+				GameState.go_to_scene("res://scenes/game_world.tscn")
+			elif _status_lbl != null:
+				_status_lbl.text = "Could not host on port %d" % GameEnums.DEFAULT_PORT
 		GameEnums.GameModeType.COMPETITIVE:
 			GameState.apply_mode_defaults(GameEnums.GameModeType.COMPETITIVE)
 			var err: Error = NetworkManager.host_game(GameEnums.DEFAULT_PORT, 10, false)
 			if err == OK:
 				GameState.go_to_scene("res://scenes/lobby.tscn")
-			else:
-				if _status_lbl != null:
-					_status_lbl.text = "Could not host on port %d" % GameEnums.DEFAULT_PORT
+			elif _status_lbl != null:
+				_status_lbl.text = "Could not host on port %d" % GameEnums.DEFAULT_PORT
 		GameEnums.GameModeType.DEATHMATCH:
 			GameState.apply_mode_defaults(GameEnums.GameModeType.DEATHMATCH)
 			GameState.fill_with_bots = true
 			GameState.max_players = 6
-			NetworkManager.host_game(GameEnums.DEFAULT_PORT, 6, false)
-			NetworkManager.fill_bot_slots()
-			GameState.go_to_scene("res://scenes/game_world.tscn")
+			var err: Error = NetworkManager.host_game(GameEnums.DEFAULT_PORT, 6, false)
+			if err == OK:
+				NetworkManager.fill_bot_slots()
+				GameState.go_to_scene("res://scenes/game_world.tscn")
+			elif _status_lbl != null:
+				_status_lbl.text = "Could not host on port %d" % GameEnums.DEFAULT_PORT
 		GameEnums.GameModeType.PRACTICE:
 			NetworkManager.disconnect_game(false)
 			GameState.apply_mode_defaults(GameEnums.GameModeType.PRACTICE)
@@ -1070,9 +1107,11 @@ func _build_join_overlay() -> void:
 		elif _port_edit.text.strip_edges().is_empty():
 			port = GameEnums.DEFAULT_PORT
 		if ip.is_empty() or port < 1 or port > 65535:
-			_status_lbl.text = "Enter a valid host address and port (1–65535)."
+			if _status_lbl != null:
+				_status_lbl.text = "Enter a valid host address and port (1–65535)."
 			return
-		_status_lbl.text = "Connecting to %s:%d..." % [ip, port]
+		if _status_lbl != null:
+			_status_lbl.text = "Connecting to %s:%d..." % [ip, port]
 		NetworkManager.join_game(ip, port)
 	)
 	manual.add_child(conn_b)
@@ -1208,14 +1247,16 @@ func _build_online_overlay() -> void:
 	_online_registry_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_online_registry_edit.text_submitted.connect(func(_t: String) -> void:
 		_persist_registry_url_from_ui()
-		_online_status_lbl.text = "Saved registry URL."
+		if _online_status_lbl != null:
+			_online_status_lbl.text = "Saved registry URL."
 	)
 	reg_row.add_child(_online_registry_edit)
 	var save_reg_b: Button = UITheme.make_button("SAVE", false, 32)
 	save_reg_b.custom_minimum_size = Vector2(68.0, 32.0)
 	save_reg_b.pressed.connect(func() -> void:
 		_persist_registry_url_from_ui()
-		_online_status_lbl.text = "Saved registry URL." if not SettingsManager.online_registry_url.is_empty() else "Cleared registry URL."
+		if _online_status_lbl != null:
+			_online_status_lbl.text = "Saved registry URL." if not SettingsManager.online_registry_url.is_empty() else "Cleared registry URL."
 	)
 	reg_row.add_child(save_reg_b)
 	vb.add_child(reg_row)
@@ -1292,7 +1333,8 @@ func _build_online_overlay() -> void:
 	refresh_online_b.custom_minimum_size = Vector2(92.0, 28.0)
 	refresh_online_b.pressed.connect(func() -> void:
 		_persist_registry_url_from_ui()
-		_online_status_lbl.text = "Fetching online sessions..."
+		if _online_status_lbl != null:
+			_online_status_lbl.text = "Fetching online sessions..."
 		NetworkManager.refresh_online_rooms()
 	)
 	br_hdr.add_child(refresh_online_b)
@@ -1358,16 +1400,19 @@ func _on_join_code_pressed() -> void:
 	_persist_registry_url_from_ui()
 	var code: String = OnlineServiceScript.normalize_room_code(_online_code_edit.text)
 	if not OnlineServiceScript.is_valid_room_code(code):
-		_online_status_lbl.text = "Enter a valid 6-character room code (e.g. K7M9QX)."
+		if _online_status_lbl != null:
+			_online_status_lbl.text = "Enter a valid 6-character room code (e.g. K7M9QX)."
 		return
 	_waiting_for_online_host = false
-	_online_status_lbl.text = "Looking up room %s..." % code
+	if _online_status_lbl != null:
+		_online_status_lbl.text = "Looking up room %s..." % code
 	NetworkManager.join_by_code(code)
 
 func _on_host_online_pressed() -> void:
 	_persist_registry_url_from_ui()
-	if not NetworkManager.online_service.has_registry_url():
-		_online_status_lbl.text = "Enter your Cloudflare Worker Registry URL above first."
+	if NetworkManager.online_service == null or not NetworkManager.online_service.has_registry_url():
+		if _online_status_lbl != null:
+			_online_status_lbl.text = "Enter your Cloudflare Worker Registry URL above first."
 		return
 	var selected_id: int = _online_transport_opt.get_selected_id()
 	SettingsManager.online_prefer_relay = (selected_id == NetworkManager.TransportMode.RELAY)
@@ -1384,9 +1429,12 @@ func _on_host_online_pressed() -> void:
 		_waiting_for_online_host = false
 		GameState.go_to_scene("res://scenes/lobby.tscn")
 
-func _on_online_room_ready(_code: String, _room: Dictionary) -> void:
+func _on_online_room_ready(code: String, _room: Dictionary) -> void:
 	if _waiting_for_online_host:
 		_waiting_for_online_host = false
+		if _is_dedicated_boot:
+			_is_dedicated_boot = false
+			print("FPS Online Dedicated Server ready (code=%s)" % code)
 		GameState.go_to_scene("res://scenes/lobby.tscn")
 
 func _on_online_status_changed(status_text: String) -> void:
@@ -1401,15 +1449,20 @@ func _on_online_rooms_updated(rooms: Array, error_msg: String) -> void:
 	for c: Node in _online_server_list.get_children():
 		c.queue_free()
 	if not error_msg.is_empty():
-		_online_status_lbl.text = error_msg
+		if _online_status_lbl != null:
+			_online_status_lbl.text = error_msg
 		_online_server_list.add_child(UITheme.make_label(error_msg, 12, UITheme.ACCENT))
 		return
 	if rooms.is_empty():
-		_online_status_lbl.text = "No public online rooms right now."
+		if _online_status_lbl != null:
+			_online_status_lbl.text = "No public online rooms right now."
 		_online_server_list.add_child(UITheme.make_label("No active online rooms. Host one in the HOST ONLINE tab!", 12, UITheme.TEXT_DIM))
 		return
-	_online_status_lbl.text = "%d online session(s) found." % rooms.size()
+	if _online_status_lbl != null:
+		_online_status_lbl.text = "%d online session(s) found." % rooms.size()
 	for i: int in range(rooms.size()):
+		if not (rooms[i] is Dictionary):
+			continue
 		var r: Dictionary = rooms[i] as Dictionary
 		var row_wrap: VBoxContainer = VBoxContainer.new()
 		row_wrap.add_theme_constant_override("separation", 0)
@@ -1515,6 +1568,11 @@ func _on_connected() -> void:
 
 func _on_conn_failed(reason: String) -> void:
 	_waiting_for_online_host = false
+	if _is_dedicated_boot:
+		_is_dedicated_boot = false
+		push_error("Online dedicated server failed to start: %s" % reason)
+		get_tree().quit(1)
+		return
 	if _join_overlay != null and _join_overlay.visible:
 		NetworkManager.start_lan_scan()
 	if _online_status_lbl != null:

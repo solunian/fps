@@ -179,6 +179,8 @@ static func decode_snapshot(bytes: PackedByteArray) -> Dictionary:
 	var srv_time: float = spb.get_float()
 	var r_timer: float = spb.get_float()
 	var dm_t: float = spb.get_float()
+	if not is_finite(srv_time) or not is_finite(r_timer) or not is_finite(dm_t):
+		return {}
 	var obj_flags: int = spb.get_u8()
 	var pcount: int = spb.get_u8()
 	if pcount < 0 or pcount > SNAP_MAX_PLAYERS:
@@ -197,6 +199,9 @@ static func decode_snapshot(bytes: PackedByteArray) -> Dictionary:
 		var oz: float = spb.get_float()
 		var cd: float = spb.get_float()
 		var iprog_u8: int = spb.get_u8()
+		var obj_pos: Vector3 = Vector3(ox, oy, oz)
+		if not obj_pos.is_finite() or not is_finite(cd):
+			return {}
 		var site_idx: int = clampi((packed_obj_flags >> 4) & 0x3, 0, SITE_NAMES.size() - 1)
 		obj_s = {
 			"st": packed_obj_flags & 0x7,
@@ -204,7 +209,7 @@ static func decode_snapshot(bytes: PackedByteArray) -> Dictionary:
 			"site": SITE_NAMES[site_idx],
 			"cid": cid,
 			"iactor": iactor,
-			"pos": Vector3(ox, oy, oz),
+			"pos": obj_pos,
 			"cd": cd,
 			"iprog": float(iprog_u8) / 255.0,
 		}
@@ -223,9 +228,13 @@ static func decode_snapshot(bytes: PackedByteArray) -> Dictionary:
 		var pflags: int = spb.get_u8()
 		var wid_idx: int = spb.get_u8()
 		var seq: int = spb.get_u32()
+		var pos: Vector3 = Vector3(px, py, pz)
+		var vel: Vector3 = Vector3(vx, vy, vz)
+		if not pos.is_finite() or not vel.is_finite() or not is_finite(yaw) or not is_finite(pitch):
+			continue
 		pstates[pid] = {
-			"p": Vector3(px, py, pz),
-			"v": Vector3(vx, vy, vz),
+			"p": pos,
+			"v": vel,
 			"y": yaw,
 			"pi": pitch,
 			"c": (pflags & (1 << 0)) != 0,
@@ -305,15 +314,18 @@ static func decode_shots(bytes: PackedByteArray) -> Array[Dictionary]:
 		if spb.get_available_bytes() < dcount * 12:
 			return []
 		var origin: Vector3 = Vector3(ox, oy, oz)
-		if not origin.is_finite():
-			return []
+		var origin_valid: bool = origin.is_finite()
 		var dirs: PackedVector3Array = PackedVector3Array()
+		var dirs_valid: bool = true
 		for _j: int in range(dcount):
 			var d: Vector3 = Vector3(spb.get_float(), spb.get_float(), spb.get_float())
 			if not d.is_finite() or d.length_squared() < 0.000001:
-				return []
-			dirs.append(d.normalized())
-		if is_nan(view_time) or is_inf(view_time):
+				dirs_valid = false
+			elif origin_valid:
+				dirs.append(d.normalized())
+		if not origin_valid or not dirs_valid:
+			continue
+		if not is_finite(view_time):
 			view_time = -1.0
 		out.append({
 			"seq": seq,
